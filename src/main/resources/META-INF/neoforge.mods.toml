@@ -1,0 +1,28 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "vyndra_player"
+version = "${version}"
+displayName = "VYNDRA Cinema Player"
+authors = "Ali / VYNDRA"
+description = '''
+Diagnostic-only first milestone for VYNDRA Cinema Player.
+Checks external FFmpeg and FFprobe process execution on desktop and Pojav Android.
+This version does not decode, render, or play media.
+'''
+
+[[dependencies.vyndra_player]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.1,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.vyndra_player]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1,1.21.2)"
+ordering = "NONE"
+side = "BOTH"

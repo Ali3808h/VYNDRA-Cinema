@@ -1,0 +1,36 @@
+// Add this helper inside net.kdt.pojavlaunch.utils.JREUtils.
+// The standard Pojav JREUtils.java imports android.content.* and java.io.* / java.util.*.
+// If your fork differs, ensure android.content.Context, java.io.File and java.util.List are imported.
+
+private static void addMojoFfmpegSystemProperties(Context context, List<String> javaArgs) {
+    File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
+
+    // Remove stale/user-supplied values so the installed APK paths are authoritative.
+    javaArgs.removeIf(arg -> arg.startsWith("-Dmojo.ffmpeg.path=")
+            || arg.startsWith("-Dmojo.ffprobe.path="));
+
+    File ffmpeg = new File(nativeDir, "libffmpeg.so");
+    if (ffmpeg.isFile()) {
+        javaArgs.add("-Dmojo.ffmpeg.path=" + ffmpeg.getAbsolutePath());
+    }
+
+    File ffprobe = new File(nativeDir, "libffprobe.so");
+    if (ffprobe.isFile()) {
+        javaArgs.add("-Dmojo.ffprobe.path=" + ffprobe.getAbsolutePath());
+    }
+}
+
+// In the Pojav v3_openjdk-style JREUtils.launchJavaVM(...), find:
+//
+//     userArgs.addAll(JVMArgs);
+//
+// Insert this immediately after that line and before initJavaRuntime(...):
+//
+//     addMojoFfmpegSystemProperties(activity, userArgs);
+//
+// In the inspected source, this list is later passed to:
+//
+//     VMLauncher.launchJVM(userArgs.toArray(new String[0]));
+//
+// Use the actual Context/Activity argument and actual final Java-argument list in your fork.
+// Do not add this in LibraryPlugin.discoverPlugin(): that is library discovery, not JVM argument setup.

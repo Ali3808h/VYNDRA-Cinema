@@ -1,1 +1,117 @@
-# VYNDRA-Cinema
+# VYNDRA Cinema Player — Diagnostic Foundation
+
+**Minecraft:** 1.21.1  
+**Loader:** NeoForge 21.1.x  
+**Java:** 21  
+**Mod ID:** `vyndra_player`  
+**Current scope:** diagnostics only. No playback, texture, HUD, world screen, or JNI bridge.
+
+The only command in this milestone is:
+
+```text
+/vyvideo diag
+```
+
+The command is registered on the logical server. It sends a small S2C diagnostic request to the relevant client(s), and **the client JVM itself** runs `ProcessBuilder`. This matters: FFmpeg belongs to each player's device, not to a remote dedicated server.
+
+- Player command: tests that player's client.
+- Command block or function without a player executor: requests a diagnostic from every currently connected player client.
+- Function executed `as` a player: tests that player's client.
+- The command requires permission level 2.
+
+Each receiving client prints its own report in chat and writes all report lines to its own Minecraft `logs/latest.log`. The server only dispatches the request; it does not try to run the server's FFmpeg binary.
+
+## What is checked
+
+1. `ffmpeg -version`
+2. `ffmpeg -decoders` and whether `h264` and `aac` are listed
+3. `ffprobe` against a sample file if a sample exists
+
+A missing FFmpeg binary produces `[FAIL]` and a full launch reason; it does not crash the game.
+
+## FFmpeg lookup order
+
+The first candidate whose `-version` command exits successfully is selected:
+
+1. Java system property `mojo.ffmpeg.path`
+2. Java system property `vyndra.ffmpeg`
+3. Environment variable `VYNDRA_FFMPEG`
+4. `ffmpeg` resolved from `PATH`
+
+For FFprobe, the lookup order is `mojo.ffprobe.path`, `vyndra.ffprobe`, `VYNDRA_FFPROBE`, a sibling `libffprobe.so` / `ffprobe` / `ffprobe.exe` beside the selected FFmpeg executable, then `ffprobe` from `PATH`.
+
+Configured values are file paths. PATH fallback values are executable names. The implementation uses `ProcessBuilder` with a Java argument list; it never constructs or invokes a shell command.
+
+## Child process safety
+
+- `stdout` and `stderr` are drained concurrently on separate daemon threads.
+- Each process has a 10-second timeout. On timeout, `destroyForcibly()` is requested.
+- On non-Windows systems, the child's `LD_LIBRARY_PATH` is the selected executable's parent directory followed by the inherited `LD_LIBRARY_PATH`. Existing entries are retained and duplicate entries are removed.
+- Failed starts and non-zero exits report the launch error, timeout state, exit code, stdout, and stderr.
+- Exceptions are converted into diagnostic failures, not propagated into the game loop.
+
+## Optional FFprobe sample
+
+Place a test video here:
+
+```text
+<game directory>/vyndra_video/diag-sample.mp4
+```
+
+Or pass `-Dvyndra.diag.sample=/absolute/path/to/file.mp4`. Without a sample, FFprobe sample inspection is reported as `[SKIP]`, not `[OK]`.
+
+## Required Mojo Pojav launcher integration
+
+The inspected Mojo-FFmpeg launcher source already sets `POJAV_FFMPEG_PATH` in `JREUtils.setupFfmpegEnv`, but that is an environment variable, not the Java system property required by this mod. The launcher also needs to pass these JVM arguments:
+
+```text
+-Dmojo.ffmpeg.path=<nativeLibraryDir>/libffmpeg.so
+-Dmojo.ffprobe.path=<nativeLibraryDir>/libffprobe.so
+```
+
+Add the helper and one call described in `launcher-patch/JREUtils-ADD.java.txt` to:
+
+```text
+app_pojavlauncher/src/main/java/net/kdt/pojavlaunch/utils/JREUtils.java
+```
+
+The helper uses `context.getApplicationInfo().nativeLibraryDir`, adds each property only if the corresponding file exists, and is called after `userArgs.addAll(JVMArgs)` but before the Java argument list is passed to `VMLauncher.launchJVM(...)`. The patch has **not** been applied to the remote launcher repository and no new APK has been built.
+
+The mod derives the child `LD_LIBRARY_PATH` from the parent directory of the selected executable and appends the inherited value without discarding existing entries. It does not need Android `Context` or JNI.
+
+The inspected Pojav launch argument list includes `-Djdk.lang.Process.launchMechanism=FORK`, because the default `POSIX_SPAWN` path requires `jspawnhelper`, which is unavailable in that Android runtime. Keep this compatibility argument in the fork; it is relevant to the `ProcessBuilder` test. This is a launcher-side setting, not something the mod should try to change after the JVM has started.
+
+## Build
+
+This project uses ModDevGradle `2.0.151`, NeoForge `21.1.268` (Minecraft 1.21.1), and Java 21. The included `gradlew` bootstrap downloads Gradle 9.2.1 and verifies its published SHA-256 before running it.
+
+```bash
+./gradlew --no-daemon clean build
+```
+
+Expected output path:
+
+```text
+build/libs/vyndra_player-0.1.0-diagnostic.jar
+```
+
+GitHub Actions builds on push, pull request, or manual dispatch and uploads the JAR as an artifact.
+
+## POCO F7 acceptance test
+
+1. Apply the launcher change and build/install the updated Pojav APK. Keep the current APK as a backup.
+2. Launch Minecraft 1.21.1 with NeoForge and this diagnostic mod.
+3. Run `/vyvideo diag` in a singleplayer world.
+4. Also invoke it from a command block and a datapack function.
+5. Verify that the client report selects `mojo.ffmpeg.path`, that `ffmpeg -version` exits with code `0`, and that `h264` is listed.
+6. Send the complete client chat report and `logs/latest.log` excerpt.
+
+The APK's ELF format is static evidence only. The acceptance test on the POCO F7 is what establishes whether the installed Pojav process can execute `libffmpeg.so`.
+
+## Explicitly excluded
+
+No JNI, JavaCV, VLC, WATERMeDIA, video playback, audio output, GUI, fullscreen overlay, world screen, URL downloading, caching, frame textures, or playback datapack controls. Those begin only after the diagnostic command passes on the POCO F7.
+
+## License
+
+MIT for this mod source. No FFmpeg executable or FFmpeg library is bundled in the mod JAR.
