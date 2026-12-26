@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "facing=north": { "model": "vyndra_player:block/screen" },
+    "facing=south": { "model": "vyndra_player:block/screen", "y": 180 },
+    "facing=east":  { "model": "vyndra_player:block/screen", "y": 90 },
+    "facing=west":  { "model": "vyndra_player:block/screen", "y": 270 },
+    "facing=up":    { "model": "vyndra_player:block/screen", "x": 270 },
+    "facing=down":  { "model": "vyndra_player:block/screen", "x": 90 }
+  }
+}

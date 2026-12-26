@@ -115,3 +115,11 @@ No JNI, JavaCV, VLC, WATERMeDIA, video playback, audio output, GUI, fullscreen o
 ## License
 
 MIT for this mod source. No FFmpeg executable or FFmpeg library is bundled in the mod JAR.
+
+## Stage A — VYNDRA Screen block (0.2.0-screen-a)
+
+- Block `vyndra_player:screen` ("VYNDRA Screen"), 2/16 thick panel. Place it on a wall/floor/ceiling; the screen faces away from the surface you click.
+- Neighbouring panels with the same facing merge into one big picture (any rectangle, L shape or shape with holes). Each panel draws only its own cell.
+- For now the picture is a static test pattern (no video yet): top-left red, top-right green, bottom-left blue, bottom-right yellow, with a round circle in the middle (must look round).
+- `/give @s vyndra_player:screen 20`
+- `/vyvideo diag` still prints the FFmpeg diagnostics.

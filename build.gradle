@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '0.1.0-diagnostic'
+version = '0.2.0-screen-a'
 
 base {
     archivesName = 'vyndra_player'
