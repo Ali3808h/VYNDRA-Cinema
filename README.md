@@ -151,3 +151,21 @@ Server-sent sources are limited to http(s) links, `pattern`, or a plain file nam
 
 ### 0.3.6 — images + quality
 Still images (png/jpg/jpeg/webp/bmp) can be shown on the screen like videos and stay until Stop. The menu has a quality button (360p/480p/720p/1080p) applied on the next Play.
+
+### 0.3.7 — Java downloads links
+http(s) links are now downloaded by Java into `vyndra_video/cache/` (reused next time, cleaned after 7 days) and FFmpeg only reads the local copy. Works with https even if the launcher's FFmpeg has no network support.
+
+### 0.4.0 — new menu
+Tabs: Videos (`vyndra_video/videos/`), Images (`vyndra_video/images/`), Settings (quality, fill/aspect, smooth/pixelated, loop, brightness, test pattern). Names from the Images tab are used as `images/<name>`.
+
+### 0.4.1 — streaming links
+Links play while they download (Java feeds FFmpeg through a pipe and saves a cache copy). If the file cannot be streamed (mp4 with the index at the end) it is downloaded first, then played.
+
+### 0.4.2 — content filter
+`config/vyndra_cinema_filter.properties` (created on first use): blocked hosts / words, optional allowed-host list, `strictServer`, and a picture scan (skin-tone ratio) that stops playback. It is a heuristic safety net, not a guarantee.
+
+### 0.4.3 — filter v2
+Optional `vyndra_video/filter/blocked_domains.txt` (plain domains or hosts format, even hundreds of thousands; stored as sorted 64-bit hashes) and `vyndra_video/filter/blocked_words.txt`. Subdomains and parent domains are checked, redirects are checked at every hop, and the block list always wins over `allowedHosts`.
+
+### 0.4.4 — limits (config/vyndra_cinema.properties)
+`maxDownloadMB` (default 100, checked from Content-Length before downloading and while streaming), `maxLocalFileMB`, `maxHeight`, `cacheDays`, `cacheMaxMB`. Plain Java: works on desktop too (desktop needs `ffmpeg` on PATH or `-Dvyndra.ffmpeg=<path>`).

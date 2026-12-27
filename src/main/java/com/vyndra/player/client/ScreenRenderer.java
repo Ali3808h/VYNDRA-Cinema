@@ -92,20 +92,21 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         VertexConsumer buffer = buffers.getBuffer(RenderType.text(picture));
         PoseStack.Pose pose = poseStack.last();
         int light = LightTexture.FULL_BRIGHT;
+        int shade = Math.round(255f * ScreenContent.brightness());
 
         // counter-clockwise as seen from the front: bottom-left, bottom-right, top-right, top-left
-        vertex(buffer, pose, cx, cy, cz, right, up, a0, bBottom, tu0, tv1, light);
-        vertex(buffer, pose, cx, cy, cz, right, up, a1, bBottom, tu1, tv1, light);
-        vertex(buffer, pose, cx, cy, cz, right, up, a1, bTop, tu1, tv0, light);
-        vertex(buffer, pose, cx, cy, cz, right, up, a0, bTop, tu0, tv0, light);
+        vertex(buffer, pose, cx, cy, cz, right, up, a0, bBottom, tu0, tv1, light, shade);
+        vertex(buffer, pose, cx, cy, cz, right, up, a1, bBottom, tu1, tv1, light, shade);
+        vertex(buffer, pose, cx, cy, cz, right, up, a1, bTop, tu1, tv0, light, shade);
+        vertex(buffer, pose, cx, cy, cz, right, up, a0, bTop, tu0, tv0, light, shade);
     }
 
     private static void vertex(VertexConsumer buffer, PoseStack.Pose pose, float cx, float cy, float cz,
                                Direction right, Direction up, float a, float b,
-                               float tu, float tv, int light) {
+                               float tu, float tv, int light, int shade) {
         float x = cx + right.getStepX() * a + up.getStepX() * b;
         float y = cy + right.getStepY() * a + up.getStepY() * b;
         float z = cz + right.getStepZ() * a + up.getStepZ() * b;
-        buffer.addVertex(pose, x, y, z).setColor(255, 255, 255, 255).setUv(tu, tv).setLight(light);
+        buffer.addVertex(pose, x, y, z).setColor(shade, shade, shade, 255).setUv(tu, tv).setLight(light);
     }
 }

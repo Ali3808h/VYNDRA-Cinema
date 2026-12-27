@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '0.3.6-video-b-images'
+version = '0.4.4-video-b-limits'
 
 base {
     archivesName = 'vyndra_player'

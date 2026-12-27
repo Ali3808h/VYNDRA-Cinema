@@ -10,6 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.lwjgl.system.MemoryUtil;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
@@ -40,7 +41,7 @@ public final class ClientPlayback {
 
     public static void setResolution(int w, int h) {
         width = clampEven(w, 160, 1920);
-        height = clampEven(h, 90, 1080);
+        height = clampEven(h, 90, ClientConfig.maxHeight());
     }
 
     public static final int FPS = Math.max(5, Math.min(60, Integer.getInteger("vyndra.video.fps", 24)));
@@ -66,17 +67,28 @@ public final class ClientPlayback {
         String s = source == null ? "" : source.trim();
         String lower = s.toLowerCase(Locale.ROOT);
         boolean ok = lower.equals("pattern") || lower.startsWith("http://") || lower.startsWith("https://")
-                || (!s.isEmpty() && s.indexOf('/') < 0 && s.indexOf('\\') < 0 && !s.contains("..") && !s.contains(":"));
+                || (!s.isEmpty() && s.matches("^((images|videos)/)?[^/\\\\:]+$") && !s.contains(".."));
         if (!ok) {
             chat("[VYNDRA] The server asked for a video source that is not allowed (use a link or a file name in vyndra_video/videos).");
             return;
         }
-        play(s, loop);
+        play(s, loop, true);
     }
 
     public static void play(String source, boolean loop) {
+        play(source, loop, false);
+    }
+
+    private static void play(String source, boolean loop, boolean fromServer) {
         stop();
         String trimmed = source == null ? "" : source.trim();
+        if (!trimmed.equalsIgnoreCase("pattern")) {
+            String reason = ContentFilter.checkSource(trimmed, fromServer);
+            if (reason != null) {
+                chat("[VYNDRA] Blocked by the content filter: " + reason + ".");
+                return;
+            }
+        }
         if (trimmed.equalsIgnoreCase("pattern")) {
             ScreenContent.setMode(ScreenContent.Mode.PATTERN);
             return;
@@ -109,7 +121,7 @@ public final class ClientPlayback {
             NativeImage image = new NativeImage(NativeImage.Format.RGBA, w, h, true);
             DynamicTexture created = new DynamicTexture(image);
             Minecraft.getInstance().getTextureManager().register(ID, created); // releases the old texture
-            created.setFilter(true, false);
+            created.setFilter(ScreenContent.smooth(), false);
             texture = created;
             texW = w;
             texH = h;
@@ -138,6 +150,17 @@ public final class ClientPlayback {
     }
 
     private static int texW, texH;
+
+    /** Render thread: applies the smooth / pixelated choice to the video texture. */
+    public static void applyFilter() {
+        if (texture != null) texture.setFilter(ScreenContent.smooth(), false);
+    }
+
+    /** What is being shown right now (for the menu), or "" when nothing plays. */
+    public static String currentSource() {
+        Session s = session;
+        return s == null ? "" : s.source;
+    }
 
     private static java.lang.reflect.Field pixelsField;
     private static boolean pixelsFieldLooked;
@@ -191,6 +214,7 @@ public final class ClientPlayback {
         volatile boolean newFrame;
         volatile boolean stopped;
         volatile boolean holdImage;
+        boolean blockedPicture;
         volatile Process process;
 
         Session(String source, boolean loop) {
@@ -205,8 +229,14 @@ public final class ClientPlayback {
             thread.start();
         }
 
+        volatile java.io.Closeable download;
+
         void stop() {
             stopped = true;
+            java.io.Closeable d = download;
+            if (d != null) {
+                try { d.close(); } catch (Exception ignored) { }
+            }
             Process p = process;
             if (p != null) p.destroyForcibly();
         }
@@ -225,16 +255,46 @@ public final class ClientPlayback {
                     return;
                 }
                 String resolved = resolveSource(source);
-                List<String> command = buildCommand(ffmpeg[0], resolved, w, h, image);
+                String lowerResolved = resolved.toLowerCase(Locale.ROOT);
+                String streamUrl = null;
+                Path streamTarget = null;
+                if (lowerResolved.startsWith("http://") || lowerResolved.startsWith("https://")) {
+                    // Java handles the network (works with https even if the launcher's FFmpeg has no network support)
+                    Path cached = cacheTarget(resolved);
+                    if (Files.isRegularFile(cached) && Files.size(cached) > 0) {
+                        resolved = cached.toString();
+                    } else if (image) {
+                        resolved = download(resolved);
+                    } else {
+                        streamUrl = resolved; // play while it downloads
+                        streamTarget = cached;
+                    }
+                }
+                boolean streaming = streamUrl != null;
+                List<String> command = buildCommand(ffmpeg[0], streaming ? "pipe:0" : resolved, w, h, image);
 
-                do {
+                while (true) {
+                    if (streaming && Files.isRegularFile(streamTarget)) {
+                        // the first pass saved the whole file: loops continue from the local copy
+                        streaming = false;
+                        command = buildCommand(ffmpeg[0], streamTarget.toString(), w, h, image);
+                    }
+                    java.net.HttpURLConnection connection = streaming ? openConnection(streamUrl) : null;
                     ProcessBuilder builder = new ProcessBuilder(command);
                     prepareEnvironment(builder.environment(), ffmpeg[1]);
                     Process p = builder.start();
                     process = p;
                     if (stopped) {
                         p.destroyForcibly();
+                        if (connection != null) connection.disconnect();
                         return;
+                    }
+                    if (streaming) {
+                        final java.net.HttpURLConnection conn = connection;
+                        final Path target = streamTarget;
+                        Thread feeder = new Thread(() -> feed(p, conn, target), "vyndra-video-feed");
+                        feeder.setDaemon(true);
+                        feeder.start();
                     }
 
                     List<String> errorTail = Collections.synchronizedList(new ArrayList<>());
@@ -247,6 +307,11 @@ public final class ClientPlayback {
                     while (!stopped) {
                         int read = in.readNBytes(back, 0, back.length);
                         if (read < back.length) break;
+                        if ((frames == 0 || frames % FPS == 0) && ContentFilter.scanEnabled()
+                                && ContentFilter.looksExplicit(back, w, h)) {
+                            blockedPicture = true;
+                            break;
+                        }
                         synchronized (lock) {
                             byte[] swap = front;
                             front = back;
@@ -258,7 +323,20 @@ public final class ClientPlayback {
                     p.destroyForcibly();
                     p.waitFor(2, TimeUnit.SECONDS);
                     if (stopped) return;
+                    if (blockedPicture) {
+                        chat("[VYNDRA] Stopped by the content filter: the picture looks inappropriate.");
+                        failed = true;
+                        return;
+                    }
 
+                    if (frames == 0 && streaming) {
+                        // e.g. an mp4 with its index at the end cannot be played from a stream: download it fully instead
+                        chat("[VYNDRA] This file cannot be streamed, downloading it first...");
+                        String file = download(streamUrl);
+                        streaming = false;
+                        command = buildCommand(ffmpeg[0], file, w, h, image);
+                        continue;
+                    }
                     if (frames == 0) {
                         StringBuilder message = new StringBuilder("[VYNDRA] Video failed to start.");
                         synchronized (errorTail) {
@@ -273,10 +351,13 @@ public final class ClientPlayback {
                         holdImage = true; // a still picture stays on the screen until Stop
                         return;
                     }
-                } while (loop && !stopped);
+                    if (!loop || stopped) break;
+                }
             } catch (IllegalArgumentException bad) {
-                chat("[VYNDRA] " + bad.getMessage());
-                failed = true;
+                if (!stopped) {
+                    chat("[VYNDRA] " + bad.getMessage());
+                    failed = true;
+                }
             } catch (Throwable error) {
                 if (!stopped) {
                     chat("[VYNDRA] Video error: " + error);
@@ -289,6 +370,167 @@ public final class ClientPlayback {
                     });
                 }
             }
+        }
+
+
+        private Path cacheTarget(String url) throws Exception {
+            Path dir = Minecraft.getInstance().gameDirectory.toPath().resolve("vyndra_video").resolve("cache");
+            Files.createDirectories(dir);
+            cleanCache(dir);
+            String path = url;
+            int cut = path.indexOf('?');
+            if (cut >= 0) path = path.substring(0, cut);
+            String ext = ".mp4";
+            int dot = path.lastIndexOf('.');
+            if (dot >= 0 && path.length() - dot <= 6 && path.indexOf('/', dot) < 0) ext = path.substring(dot).toLowerCase(Locale.ROOT);
+            java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-1");
+            StringBuilder name = new StringBuilder();
+            for (byte b : sha.digest(url.getBytes(StandardCharsets.UTF_8))) name.append(String.format("%02x", b));
+            return dir.resolve(name + ext);
+        }
+
+        private static java.net.HttpURLConnection openConnection(String url) throws Exception {
+            java.net.HttpURLConnection connection = null;
+            String current = url;
+            for (int hops = 0; hops < 6; hops++) {
+                String blockedReason = ContentFilter.checkSource(current, false);
+                if (blockedReason != null) {
+                    throw new IllegalArgumentException("Blocked by the content filter: " + blockedReason + ".");
+                }
+                connection = (java.net.HttpURLConnection) java.net.URI.create(current).toURL().openConnection();
+                connection.setInstanceFollowRedirects(false); // followed by hand so http -> https works
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setRequestProperty("User-Agent", "Mozilla/5.0 VYNDRA-Cinema");
+                int code = connection.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = connection.getHeaderField("Location");
+                    connection.disconnect();
+                    if (location == null) throw new IllegalArgumentException("Download failed: bad redirect.");
+                    current = java.net.URI.create(current).resolve(location).toString();
+                    String l = current.toLowerCase(Locale.ROOT);
+                    if (!l.startsWith("http://") && !l.startsWith("https://")) {
+                        throw new IllegalArgumentException("Download failed: redirect to an unsupported address.");
+                    }
+                    connection = null;
+                    continue;
+                }
+                if (code / 100 != 2) {
+                    connection.disconnect();
+                    throw new IllegalArgumentException("Download failed: HTTP " + code);
+                }
+                long size = connection.getContentLengthLong();
+                if (size > ClientConfig.maxDownloadBytes()) {
+                    connection.disconnect();
+                    throw new IllegalArgumentException("Video is too big: " + (size / 1048576L) + " MB (limit "
+                            + ClientConfig.maxDownloadMb() + " MB). Raise maxDownloadMB in config/vyndra_cinema.properties.");
+                }
+                return connection;
+            }
+            throw new IllegalArgumentException("Download failed: too many redirects.");
+        }
+
+        /** Streaming: Java reads the link and pushes the bytes into FFmpeg's stdin while also saving a cache copy. */
+        private void feed(Process p, java.net.HttpURLConnection connection, Path target) {
+            Path part = target.resolveSibling(target.getFileName() + ".part");
+            boolean complete = false;
+            try (InputStream body = connection.getInputStream();
+                 java.io.OutputStream sink = p.getOutputStream();
+                 java.io.OutputStream file = Files.newOutputStream(part)) {
+                download = body;
+                byte[] buffer = new byte[65536];
+                long total = 0;
+                int n;
+                while (!stopped && (n = body.read(buffer)) >= 0) {
+                    if (n == 0) continue;
+                    try {
+                        sink.write(buffer, 0, n);
+                        sink.flush();
+                    } catch (IOException ffmpegClosed) {
+                        break; // FFmpeg stopped reading (finished, failed or was stopped)
+                    }
+                    file.write(buffer, 0, n);
+                    total += n;
+                    if (total > ClientConfig.maxDownloadBytes()) {
+                        chat("[VYNDRA] The video is bigger than the limit (" + ClientConfig.maxDownloadMb() + " MB) and was cut.");
+                        break;
+                    }
+                }
+                complete = !stopped && n < 0 && total <= ClientConfig.maxDownloadBytes();
+            } catch (Exception ignored) {
+                // connection dropped or stream closed by Stop
+            } finally {
+                download = null;
+                connection.disconnect();
+            }
+            try {
+                if (complete && Files.size(part) > 0) {
+                    Files.move(part, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.deleteIfExists(part);
+                }
+            } catch (Exception ignored) { }
+        }
+
+        /** Downloads a link into vyndra_video/cache (reused next time) and returns the local file path. */
+        private String download(String url) throws Exception {
+            Path target = cacheTarget(url);
+            if (Files.isRegularFile(target) && Files.size(target) > 0) return target.toString();
+            chat("[VYNDRA] Downloading video...");
+            java.net.HttpURLConnection connection = openConnection(url);
+            Path dir = target.getParent();
+            String name = target.getFileName().toString();
+            long limit = ClientConfig.maxDownloadBytes();
+            Path part = dir.resolve(name + ".part");
+            try (InputStream body = connection.getInputStream(); java.io.OutputStream out = Files.newOutputStream(part)) {
+                download = body;
+                byte[] buffer = new byte[65536];
+                long total = 0;
+                int n;
+                while (!stopped && (n = body.read(buffer)) > 0) {
+                    out.write(buffer, 0, n);
+                    total += n;
+                    if (total > limit) throw new IllegalArgumentException("Video is too big (over " + ClientConfig.maxDownloadMb() + " MB). Raise maxDownloadMB in config/vyndra_cinema.properties.");
+                }
+            } finally {
+                download = null;
+            }
+            if (stopped) {
+                Files.deleteIfExists(part);
+                throw new IllegalArgumentException("stopped");
+            }
+            if (Files.size(part) == 0) {
+                Files.deleteIfExists(part);
+                throw new IllegalArgumentException("Download failed: empty file.");
+            }
+            Files.move(part, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return target.toString();
+        }
+
+        private static void cleanCache(Path dir) {
+            long cutoff = System.currentTimeMillis() - ClientConfig.cacheDays() * 24L * 3600 * 1000;
+            List<Path> kept = new ArrayList<>();
+            try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+                files.filter(Files::isRegularFile).forEach(f -> {
+                    try {
+                        if (Files.getLastModifiedTime(f).toMillis() < cutoff) Files.deleteIfExists(f);
+                        else kept.add(f);
+                    } catch (Exception ignored) { }
+                });
+            } catch (Exception ignored) { }
+            try {
+                kept.sort(java.util.Comparator.comparingLong(f -> {
+                    try { return Files.getLastModifiedTime(f).toMillis(); } catch (Exception e) { return 0L; }
+                }));
+                long total = 0;
+                for (Path f : kept) total += Files.size(f);
+                for (Path f : kept) { // oldest first until the cache fits
+                    if (total <= ClientConfig.cacheMaxBytes()) break;
+                    long size = Files.size(f);
+                    Files.deleteIfExists(f);
+                    total -= size;
+                }
+            } catch (Exception ignored) { }
         }
 
         private static void drainErrors(Process p, List<String> tail) {
@@ -322,15 +564,30 @@ public final class ClientPlayback {
         Path path;
         try {
             Path given = Path.of(s);
-            path = given.isAbsolute()
-                    ? given
-                    : Minecraft.getInstance().gameDirectory.toPath().resolve("vyndra_video").resolve("videos").resolve(s);
+            Path base = Minecraft.getInstance().gameDirectory.toPath().resolve("vyndra_video");
+            if (given.isAbsolute()) {
+                path = given;
+            } else if (s.startsWith("images/") || s.startsWith("videos/")) {
+                path = base.resolve(s);
+            } else {
+                path = base.resolve("videos").resolve(s);
+                if (!Files.isRegularFile(path.toAbsolutePath().normalize())) path = base.resolve("images").resolve(s);
+            }
             path = path.toAbsolutePath().normalize();
         } catch (RuntimeException invalid) {
             throw new IllegalArgumentException("Invalid file path: " + s);
         }
         if (!Files.isRegularFile(path)) {
             throw new IllegalArgumentException("File not found: " + path);
+        }
+        long localLimit = ClientConfig.maxLocalFileBytes();
+        try {
+            if (localLimit > 0 && Files.size(path) > localLimit) {
+                throw new IllegalArgumentException("File is too big: " + (Files.size(path) / 1048576L) + " MB (limit "
+                        + ClientConfig.maxLocalFileMb() + " MB).");
+            }
+        } catch (IOException unreadable) {
+            throw new IllegalArgumentException("Cannot read the file: " + path);
         }
         return path.toString();
     }
@@ -354,7 +611,7 @@ public final class ClientPlayback {
                 ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"));
         if (!image) command.add("-re");
         command.addAll(List.of(
-                "-protocol_whitelist", network ? "http,https,tcp,tls,crypto" : "file"));
+                "-protocol_whitelist", network ? "http,https,tcp,tls,crypto" : "file,pipe"));
         if (network) {
             command.addAll(List.of("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"));
         }
