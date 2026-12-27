@@ -440,7 +440,7 @@ public final class ClientPlayback {
                 download = body;
                 byte[] buffer = new byte[65536];
                 long total = 0;
-                int n;
+                int n = 0;
                 while (!stopped && (n = body.read(buffer)) >= 0) {
                     if (n == 0) continue;
                     try {
