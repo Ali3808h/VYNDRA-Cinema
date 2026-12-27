@@ -13,13 +13,41 @@ public final class ScreenContent {
             ResourceLocation.fromNamespaceAndPath(VyndraPlayer.MOD_ID, "screen_test_pattern");
     private static DynamicTexture texture;
 
+    public enum Mode { IDLE, PATTERN, VIDEO }
+
+    private static volatile Mode mode = Mode.IDLE;
+
     private ScreenContent() {}
 
-    public static float aspect() {
-        return (float) W / (float) H;
+    /** true: the picture fills the whole block rectangle (stretched); false: keep the video's aspect ratio with black bars. */
+    private static volatile boolean fill = true;
+
+    public static boolean fill() { return fill; }
+
+    public static void setFill(boolean value) { fill = value; }
+
+    public static Mode mode() {
+        return mode;
     }
 
-    public static ResourceLocation texture() {
+    public static void setMode(Mode newMode) {
+        mode = newMode;
+    }
+
+    public static float aspect() {
+        return mode == Mode.VIDEO ? ClientPlayback.aspect() : (float) W / (float) H;
+    }
+
+    /** The texture the screens should draw right now, or null when nothing should be shown. */
+    public static ResourceLocation current() {
+        return switch (mode) {
+            case PATTERN -> pattern();
+            case VIDEO -> ClientPlayback.texture();
+            case IDLE -> null;
+        };
+    }
+
+    private static ResourceLocation pattern() {
         if (texture == null) {
             NativeImage image = new NativeImage(NativeImage.Format.RGBA, W, H, true);
             draw(image);

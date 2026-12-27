@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '0.2.0-screen-a'
+version = '0.3.2-video-b-power'
 
 base {
     archivesName = 'vyndra_player'

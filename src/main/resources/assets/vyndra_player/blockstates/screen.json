@@ -1,10 +1,50 @@
 {
   "variants": {
-    "facing=north": { "model": "vyndra_player:block/screen" },
-    "facing=south": { "model": "vyndra_player:block/screen", "y": 180 },
-    "facing=east":  { "model": "vyndra_player:block/screen", "y": 90 },
-    "facing=west":  { "model": "vyndra_player:block/screen", "y": 270 },
-    "facing=up":    { "model": "vyndra_player:block/screen", "x": 270 },
-    "facing=down":  { "model": "vyndra_player:block/screen", "x": 90 }
+    "facing=north,powered=false": {
+      "model": "vyndra_player:block/screen"
+    },
+    "facing=north,powered=true": {
+      "model": "vyndra_player:block/screen"
+    },
+    "facing=south,powered=false": {
+      "model": "vyndra_player:block/screen",
+      "y": 180
+    },
+    "facing=south,powered=true": {
+      "model": "vyndra_player:block/screen",
+      "y": 180
+    },
+    "facing=east,powered=false": {
+      "model": "vyndra_player:block/screen",
+      "y": 90
+    },
+    "facing=east,powered=true": {
+      "model": "vyndra_player:block/screen",
+      "y": 90
+    },
+    "facing=west,powered=false": {
+      "model": "vyndra_player:block/screen",
+      "y": 270
+    },
+    "facing=west,powered=true": {
+      "model": "vyndra_player:block/screen",
+      "y": 270
+    },
+    "facing=up,powered=false": {
+      "model": "vyndra_player:block/screen",
+      "x": 270
+    },
+    "facing=up,powered=true": {
+      "model": "vyndra_player:block/screen",
+      "x": 270
+    },
+    "facing=down,powered=false": {
+      "model": "vyndra_player:block/screen",
+      "x": 90
+    },
+    "facing=down,powered=true": {
+      "model": "vyndra_player:block/screen",
+      "x": 90
+    }
   }
 }

@@ -1,15 +1,22 @@
 package com.vyndra.player.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.vyndra.player.network.DiagRequestPayload;
+import com.vyndra.player.network.PlayVideoPayload;
+import com.vyndra.player.network.StopVideoPayload;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 public final class VyndraCommands {
@@ -20,7 +27,40 @@ public final class VyndraCommands {
         dispatcher.register(Commands.literal("vyvideo")
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("diag")
-                        .executes(context -> runDiagnostics(context.getSource()))));
+                        .executes(context -> runDiagnostics(context.getSource())))
+                // /vyvideo play <targets> <file name | http(s) URL | pattern>
+                .then(Commands.literal("play")
+                        .then(Commands.argument("targets", EntityArgument.players())
+                                .then(Commands.argument("source", StringArgumentType.greedyString())
+                                        .executes(context -> play(context, false)))))
+                .then(Commands.literal("playloop")
+                        .then(Commands.argument("targets", EntityArgument.players())
+                                .then(Commands.argument("source", StringArgumentType.greedyString())
+                                        .executes(context -> play(context, true)))))
+                .then(Commands.literal("stop")
+                        .then(Commands.argument("targets", EntityArgument.players())
+                                .executes(VyndraCommands::stop))));
+    }
+
+    private static int play(CommandContext<CommandSourceStack> context, boolean loop) throws CommandSyntaxException {
+        Collection<ServerPlayer> targets = EntityArgument.getPlayers(context, "targets");
+        String source = StringArgumentType.getString(context, "source").trim();
+        for (ServerPlayer player : targets) {
+            PacketDistributor.sendToPlayer(player, new PlayVideoPayload(source, loop));
+        }
+        int count = targets.size();
+        context.getSource().sendSuccess(() -> Component.literal("[VYNDRA] Play requested for " + count + " player(s)."), false);
+        return count;
+    }
+
+    private static int stop(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        Collection<ServerPlayer> targets = EntityArgument.getPlayers(context, "targets");
+        for (ServerPlayer player : targets) {
+            PacketDistributor.sendToPlayer(player, StopVideoPayload.INSTANCE);
+        }
+        int count = targets.size();
+        context.getSource().sendSuccess(() -> Component.literal("[VYNDRA] Stop requested for " + count + " player(s)."), false);
+        return count;
     }
 
     private static int runDiagnostics(CommandSourceStack source) {

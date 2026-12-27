@@ -123,3 +123,25 @@ MIT for this mod source. No FFmpeg executable or FFmpeg library is bundled in th
 - For now the picture is a static test pattern (no video yet): top-left red, top-right green, bottom-left blue, bottom-right yellow, with a round circle in the middle (must look round).
 - `/give @s vyndra_player:screen 20`
 - `/vyvideo diag` still prints the FFmpeg diagnostics.
+
+### 0.2.1 — screens are always rectangles
+A connected set of panels is split into rectangles (biggest first), so a stray column or L-shaped extra no longer shrinks the main picture. Group data is cached and recomputed only when panels change (fixes lag with big screens).
+
+## 0.3.0 — Stage B: video on the screens (picture only)
+
+Commands (permission level 2, usable from functions/command blocks):
+
+- `/vyvideo play <targets> <source>` — play once
+- `/vyvideo playloop <targets> <source>` — loop
+- `/vyvideo stop <targets>`
+- `<source>` = a file name inside `<game dir>/vyndra_video/videos/`, an absolute path, an `http(s)://` link, or `pattern` (test pattern).
+
+Output is 854x480 @ 24 fps by default (override with `-Dvyndra.video.width/height/fps`). FFmpeg runs as an external process (same locator as `/vyvideo diag`). `/vyvideo diag` now also reports whether FFmpeg supports http/https.
+Idle screens are black. No audio yet (stage C).
+
+### 0.3.1 — right-click menu
+Right-click a screen with an empty hand (or a non-block item) to open the control menu: video link or file name, Play, Stop, Loop, Test pattern, and a paged list of the files found in `<game dir>/vyndra_video/videos/`. Holding a block (e.g. more screens) keeps placing blocks as before. The menu controls playback on YOUR client; datapack commands (`/vyvideo play ...`) are unchanged.
+
+### 0.3.2 — power + fill
+- A screen is ON only when at least one panel of its rectangle gets a redstone signal (lever, button, torch...). Unpowered = plain dark panel. Disable with `-Dvyndra.requirePower=false`. Energy (FE) support is planned for later.
+- Picture now fills the whole block rectangle by default (size = number of blocks). The menu has a toggle to keep the video's aspect ratio instead.

@@ -53,9 +53,36 @@ public final class FfmpegDiagnostics {
             else report.fail("AAC decoder not listed by `ffmpeg -decoders`.");
         }
 
+        ProcessResult protocols = ProcessRunner.run(List.of(ffmpeg.command(), "-hide_banner", "-protocols"), ffmpeg.parentDirectory());
+        if (protocols.succeeded()) {
+            String text = protocols.stdout() + "\n" + protocols.stderr();
+            boolean http = hasProtocol(text, "http");
+            boolean https = hasProtocol(text, "https");
+            if (https) report.ok("Network protocols: http and https supported (URL videos should work)");
+            else if (http) report.info("[WARN] Network protocols: http only. https links will fail; use http:// links or local files.");
+            else report.info("[WARN] Network protocols: no http/https. URL videos will not work; use local files.");
+        } else {
+            report.info("[WARN] Could not list ffmpeg protocols.");
+        }
+
         testFfprobeIfSampleExists(report, ffmpeg);
         report.info("========== END DIAGNOSTICS ==========");
         return report;
+    }
+
+    /** For the video player: returns {command, libraryDirectory-or-empty} of a working FFmpeg, or null. */
+    public static String[] locateWorking() {
+        CandidateSelection selection = findWorkingFfmpeg(new DiagnosticReport());
+        if (selection == null) return null;
+        Candidate c = selection.candidate();
+        return new String[] { c.command(), c.parentDirectory() == null ? "" : c.parentDirectory().toAbsolutePath().normalize().toString() };
+    }
+
+    private static boolean hasProtocol(String text, String name) {
+        for (String line : text.split("\\R")) {
+            if (line.trim().equals(name)) return true;
+        }
+        return false;
     }
 
     private static CandidateSelection findWorkingFfmpeg(DiagnosticReport report) {

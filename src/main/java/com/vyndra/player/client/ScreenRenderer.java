@@ -3,6 +3,7 @@ package com.vyndra.player.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.vyndra.player.block.ScreenBlockEntity;
+import com.vyndra.player.block.ScreenGroups;
 import com.vyndra.player.block.ScreenGeometry;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -32,28 +33,33 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
                        MultiBufferSource buffers, int packedLight, int packedOverlay) {
         Level level = be.getLevel();
         if (level == null) return;
-        be.ensureGroup(level);
-
+        if (be.powerChanged()) ScreenGroups.invalidate();
         Direction facing = be.facing();
+        ScreenGroups.Rect rect = ScreenGroups.rectFor(level, be.getBlockPos(), facing);
+        if (!rect.powered) return; // no redstone signal: screen is off (plain dark panel)
+        net.minecraft.resources.ResourceLocation picture = ScreenContent.current();
+        if (picture == null) return;
         Direction right = ScreenGeometry.right(facing);
         Direction up = ScreenGeometry.up(facing);
 
-        int groupW = be.groupWidth();
-        int groupH = be.groupHeight();
+        int groupW = rect.width();
+        int groupH = rect.height();
         int u = ScreenGeometry.coord(be.getBlockPos(), right);
         int v = ScreenGeometry.coord(be.getBlockPos(), up);
 
         // this cell, as fractions of the whole screen (x from the left, y from the top)
-        float su0 = (u - be.uMin()) / (float) groupW;
-        float su1 = (u - be.uMin() + 1) / (float) groupW;
-        float sy0 = (be.vMax() - v) / (float) groupH;
-        float sy1 = (be.vMax() - v + 1) / (float) groupH;
+        float su0 = (u - rect.uMin) / (float) groupW;
+        float su1 = (u - rect.uMin + 1) / (float) groupW;
+        float sy0 = (rect.vMax - v) / (float) groupH;
+        float sy1 = (rect.vMax - v + 1) / (float) groupH;
 
         // fit the picture inside the whole screen without stretching (black bars stay the panel itself)
         float screenAspect = groupW / (float) groupH;
         float videoAspect = ScreenContent.aspect();
         float fx0 = 0, fx1 = 1, fy0 = 0, fy1 = 1;
-        if (screenAspect > videoAspect) {
+        if (ScreenContent.fill()) {
+            // keep full rectangle
+        } else if (screenAspect > videoAspect) {
             float w = videoAspect / screenAspect;
             fx0 = (1 - w) / 2;
             fx1 = 1 - fx0;
@@ -82,7 +88,7 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         float cy = 0.5f - facing.getStepY() * FRONT_OFFSET;
         float cz = 0.5f - facing.getStepZ() * FRONT_OFFSET;
 
-        VertexConsumer buffer = buffers.getBuffer(RenderType.text(ScreenContent.texture()));
+        VertexConsumer buffer = buffers.getBuffer(RenderType.text(picture));
         PoseStack.Pose pose = poseStack.last();
         int light = LightTexture.FULL_BRIGHT;
 
