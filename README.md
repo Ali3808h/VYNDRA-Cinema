@@ -169,3 +169,10 @@ Optional `vyndra_video/filter/blocked_domains.txt` (plain domains or hosts forma
 
 ### 0.4.4 — limits (config/vyndra_cinema.properties)
 `maxDownloadMB` (default 100, checked from Content-Length before downloading and while streaming), `maxLocalFileMB`, `maxHeight`, `cacheDays`, `cacheMaxMB`. Plain Java: works on desktop too (desktop needs `ffmpeg` on PATH or `-Dvyndra.ffmpeg=<path>`).
+
+### 0.5.0 — sound, pause
+Sound: a second FFmpeg decodes the audio track of the local/cached file to PCM and streams it into OpenAL (volume slider, uses Minecraft master x jukebox volume). With sound ON, links are downloaded first; with sound OFF they stream instantly. Pause/Resume freezes the last frame and resumes from the same second. Still no server-shared playback and no on-screen touch menu (next).
+
+### 0.6.0 — touch menu, shared playback
+- Right-click a powered screen of 3x2 or bigger: playback pauses and a menu is drawn on the screen (aim + right-click on a button; hover highlight + pointer dot). Small, tall or unpowered screens open the normal menu.
+- Shared mode: menu > Settings > Mode. The server checks permission (`-Dvyndra.sharePermission=2` by default, 0 = everybody) and the content filter, then shows it to everybody; late joiners start at the right second. Links only. `/vyvideo share|shareloop <link>` and `/vyvideo unshare`. Players can opt out with `acceptShared=false`.

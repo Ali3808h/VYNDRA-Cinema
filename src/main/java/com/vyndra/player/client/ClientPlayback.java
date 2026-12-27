@@ -72,14 +72,31 @@ public final class ClientPlayback {
             chat("[VYNDRA] The server asked for a video source that is not allowed (use a link or a file name in vyndra_video/videos).");
             return;
         }
-        play(s, loop, true);
+        play(s, loop, true, 0.0);
+    }
+
+    /** Server broadcast / command with an optional start offset. shared = "show to everyone" (players may opt out). */
+    public static void playFromServer(String source, boolean loop, long offsetMs, boolean shared) {
+        if (shared && !ClientConfig.acceptShared()) {
+            chat("[VYNDRA] A shared video was ignored (acceptShared=false in config/vyndra_cinema.properties).");
+            return;
+        }
+        String s = source == null ? "" : source.trim();
+        String lower = s.toLowerCase(Locale.ROOT);
+        boolean ok = lower.equals("pattern") || lower.startsWith("http://") || lower.startsWith("https://")
+                || (!s.isEmpty() && s.matches("^((images|videos)/)?[^/\\\\:]+$") && !s.contains(".."));
+        if (!ok) {
+            chat("[VYNDRA] The server asked for a video source that is not allowed.");
+            return;
+        }
+        play(s, loop, true, Math.max(0L, offsetMs) / 1000.0);
     }
 
     public static void play(String source, boolean loop) {
-        play(source, loop, false);
+        play(source, loop, false, 0.0);
     }
 
-    private static void play(String source, boolean loop, boolean fromServer) {
+    private static void play(String source, boolean loop, boolean fromServer, double startSeconds) {
         stop();
         String trimmed = source == null ? "" : source.trim();
         if (!trimmed.equalsIgnoreCase("pattern")) {
@@ -94,7 +111,7 @@ public final class ClientPlayback {
             return;
         }
         installHook();
-        Session s = new Session(trimmed, loop);
+        Session s = new Session(trimmed, loop, fromServer, startSeconds);
         session = s;
         ScreenContent.setMode(ScreenContent.Mode.VIDEO);
         s.start();
@@ -103,20 +120,59 @@ public final class ClientPlayback {
     public static void stop() {
         Session s = session;
         session = null;
+        paused = false;
         if (s != null) s.stop();
         ScreenContent.setMode(ScreenContent.Mode.IDLE);
     }
 
+    // ---- pause / resume (the picture freezes on the last frame; resume restarts from the same second) ----
+
+    private static boolean paused;
+    private static String pausedSource = "";
+    private static boolean pausedLoop;
+    private static boolean pausedFromServer;
+    private static double pausedPosition;
+
+    public static boolean isPaused() { return paused; }
+
+    public static double pausedSeconds() { return pausedPosition; }
+
+    /** true when a video (not a still picture) is playing and can be paused. */
+    public static boolean canPause() {
+        Session s = session;
+        return s != null && !s.image;
+    }
+
+    public static void pause() {
+        Session s = session;
+        if (s == null || s.image || paused) return;
+        pausedSource = s.source;
+        pausedLoop = s.loop;
+        pausedFromServer = s.fromServer;
+        pausedPosition = s.position();
+        session = null;
+        s.stop();
+        paused = true; // mode stays VIDEO so the last frame remains visible
+    }
+
+    public static void resume() {
+        if (!paused) return;
+        paused = false;
+        play(pausedSource, pausedLoop, pausedFromServer, pausedPosition);
+    }
+
     public static float aspect() {
         Session s = session;
-        return s != null ? (float) s.w / (float) s.h : (float) width / (float) height;
+        if (s != null) return (float) s.w / (float) s.h;
+        if (texture != null && texH > 0) return (float) texW / (float) texH;
+        return (float) width / (float) height;
     }
 
     /** Render thread: uploads the newest frame (if any) and returns the texture to draw. */
     public static ResourceLocation texture() {
         Session s = session;
-        int w = s != null ? s.w : width;
-        int h = s != null ? s.h : height;
+        int w = s != null ? s.w : (texture != null ? texW : width);
+        int h = s != null ? s.h : (texture != null ? texH : height);
         if (texture == null || texW != w || texH != h) {
             NativeImage image = new NativeImage(NativeImage.Format.RGBA, w, h, true);
             DynamicTexture created = new DynamicTexture(image);
@@ -217,10 +273,24 @@ public final class ClientPlayback {
         boolean blockedPicture;
         volatile Process process;
 
-        Session(String source, boolean loop) {
+        final boolean fromServer;
+        final double startAt;
+        volatile long iterationFrames;
+        double baseOffset;
+        AudioPlayer audio;
+
+        Session(String source, boolean loop, boolean fromServer, double startAt) {
             this.image = isImage(source);
             this.source = source;
             this.loop = loop;
+            this.fromServer = fromServer;
+            this.startAt = startAt;
+            this.baseOffset = startAt;
+        }
+
+        /** Seconds into the video (for pause / resume). */
+        double position() {
+            return baseOffset + iterationFrames / (double) FPS;
         }
 
         void start() {
@@ -239,6 +309,8 @@ public final class ClientPlayback {
             }
             Process p = process;
             if (p != null) p.destroyForcibly();
+            AudioPlayer a = audio;
+            if (a != null) a.stop();
         }
 
         private void run() {
@@ -263,7 +335,8 @@ public final class ClientPlayback {
                     Path cached = cacheTarget(resolved);
                     if (Files.isRegularFile(cached) && Files.size(cached) > 0) {
                         resolved = cached.toString();
-                    } else if (image) {
+                    } else if (image || ScreenContent.sound()) {
+                        // pictures are small, and sound needs a real file: download first (cached for next time)
                         resolved = download(resolved);
                     } else {
                         streamUrl = resolved; // play while it downloads
@@ -271,14 +344,21 @@ public final class ClientPlayback {
                     }
                 }
                 boolean streaming = streamUrl != null;
-                List<String> command = buildCommand(ffmpeg[0], streaming ? "pipe:0" : resolved, w, h, image);
+                String inputSpec = streaming ? "pipe:0" : resolved;
+                boolean firstPass = true;
+                String localFile = streaming ? null : resolved;
 
                 while (true) {
                     if (streaming && Files.isRegularFile(streamTarget)) {
                         // the first pass saved the whole file: loops continue from the local copy
                         streaming = false;
-                        command = buildCommand(ffmpeg[0], streamTarget.toString(), w, h, image);
+                        inputSpec = streamTarget.toString();
+                        localFile = inputSpec;
                     }
+                    double seek = firstPass ? startAt : 0.0;
+                    baseOffset = seek;
+                    iterationFrames = 0;
+                    List<String> command = buildCommand(ffmpeg[0], inputSpec, w, h, image, streaming ? 0.0 : seek);
                     java.net.HttpURLConnection connection = streaming ? openConnection(streamUrl) : null;
                     ProcessBuilder builder = new ProcessBuilder(command);
                     prepareEnvironment(builder.environment(), ffmpeg[1]);
@@ -288,6 +368,10 @@ public final class ClientPlayback {
                         p.destroyForcibly();
                         if (connection != null) connection.disconnect();
                         return;
+                    }
+                    if (!image && localFile != null && ScreenContent.sound()) {
+                        audio = new AudioPlayer(ffmpeg[0], ffmpeg[1], localFile, seek);
+                        audio.start();
                     }
                     if (streaming) {
                         final java.net.HttpURLConnection conn = connection;
@@ -319,9 +403,13 @@ public final class ClientPlayback {
                             newFrame = true;
                         }
                         frames++;
+                        iterationFrames = frames;
                     }
                     p.destroyForcibly();
                     p.waitFor(2, TimeUnit.SECONDS);
+                    AudioPlayer finishedAudio = audio;
+                    if (finishedAudio != null) finishedAudio.stop();
+                    firstPass = false;
                     if (stopped) return;
                     if (blockedPicture) {
                         chat("[VYNDRA] Stopped by the content filter: the picture looks inappropriate.");
@@ -334,8 +422,13 @@ public final class ClientPlayback {
                         chat("[VYNDRA] This file cannot be streamed, downloading it first...");
                         String file = download(streamUrl);
                         streaming = false;
-                        command = buildCommand(ffmpeg[0], file, w, h, image);
+                        inputSpec = file;
+                        localFile = file;
+                        firstPass = true;
                         continue;
+                    }
+                    if (frames == 0 && seek > 0) {
+                        return; // seeked past the end (late joiner or resume at the very end): nothing left to play
                     }
                     if (frames == 0) {
                         StringBuilder message = new StringBuilder("[VYNDRA] Video failed to start.");
@@ -602,7 +695,7 @@ public final class ClientPlayback {
         return false;
     }
 
-    private static List<String> buildCommand(String ffmpeg, String source, int W, int H, boolean image) {
+    private static List<String> buildCommand(String ffmpeg, String source, int W, int H, boolean image, double seek) {
         boolean network = source.toLowerCase(Locale.ROOT).startsWith("http");
         String filter = "fps=" + FPS + ",scale=" + W + ":" + H
                 + ":force_original_aspect_ratio=decrease:flags=fast_bilinear,"
@@ -615,6 +708,7 @@ public final class ClientPlayback {
         if (network) {
             command.addAll(List.of("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"));
         }
+        if (seek > 0 && !image) command.addAll(List.of("-ss", String.format(Locale.ROOT, "%.3f", seek)));
         command.addAll(List.of("-i", source, "-an", "-vf", filter));
         if (image) command.addAll(List.of("-frames:v", "1"));
         command.addAll(List.of("-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"));

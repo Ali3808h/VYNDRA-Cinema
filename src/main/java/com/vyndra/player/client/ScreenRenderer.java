@@ -19,7 +19,7 @@ import net.minecraft.world.level.Level;
  */
 public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
     /** The front face sits 2/16 from the wall: 0.5 - 0.125 = 0.375 away from the block centre, plus a tiny lift. */
-    private static final float FRONT_OFFSET = 0.375f - 0.002f;
+    static final float FRONT_OFFSET = 0.375f - 0.002f;
 
     public ScreenRenderer(BlockEntityRendererProvider.Context context) {}
 
@@ -38,6 +38,10 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         Direction facing = be.facing();
         ScreenGroups.Rect rect = ScreenGroups.rectFor(level, be.getBlockPos(), facing);
         if (!rect.powered) return; // no redstone signal: screen is off (plain dark panel)
+        if (ScreenUi.isOpen() && ScreenUiRenderer.isMaster(be, facing, rect)) {
+            ScreenUi.update(level, rect);
+            if (ScreenUi.isOpen()) ScreenUiRenderer.draw(be, facing, rect, poseStack, buffers);
+        }
         net.minecraft.resources.ResourceLocation picture = ScreenContent.current();
         if (picture == null) return;
         Direction right = ScreenGeometry.right(facing);

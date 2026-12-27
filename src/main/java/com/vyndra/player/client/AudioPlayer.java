@@ -1,0 +1,161 @@
+package com.vyndra.player.client;
+
+import com.mojang.logging.LogUtils;
+import net.minecraft.client.Minecraft;
+import net.minecraft.sounds.SoundSource;
+import org.lwjgl.openal.AL10;
+
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Plays the sound track of a LOCAL file: a second FFmpeg process decodes it to raw 16-bit stereo PCM
+ * and the bytes are streamed to one OpenAL source (the same OpenAL context Minecraft uses).
+ * OpenAL's own clock plays the sound at the right speed; the picture is paced by FFmpeg's -re.
+ */
+final class AudioPlayer {
+    private static final org.slf4j.Logger LOGGER = LogUtils.getLogger();
+    private static final int RATE = 44100;
+    private static final int CHUNK = 16384;
+    private static final int BUFFERS = 6;
+
+    private final String ffmpeg;
+    private final String libDir;
+    private final String file;
+    private final double startAt;
+    private volatile boolean stopped;
+    private volatile Process process;
+    private Thread thread;
+
+    AudioPlayer(String ffmpeg, String libDir, String file, double startAt) {
+        this.ffmpeg = ffmpeg;
+        this.libDir = libDir;
+        this.file = file;
+        this.startAt = startAt;
+    }
+
+    void start() {
+        thread = new Thread(this::run, "vyndra-audio");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    void stop() {
+        stopped = true;
+        Process p = process;
+        if (p != null) p.destroyForcibly();
+    }
+
+    private void run() {
+        int source = 0;
+        int[] buffers = new int[0];
+        try {
+            List<String> command = new java.util.ArrayList<>(List.of(
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file"));
+            if (startAt > 0) {
+                command.add("-ss");
+                command.add(String.format(java.util.Locale.ROOT, "%.3f", startAt));
+            }
+            command.addAll(List.of("-i", file, "-vn", "-sn", "-ac", "2", "-ar", String.valueOf(RATE), "-f", "s16le", "pipe:1"));
+            ProcessBuilder builder = new ProcessBuilder(command);
+            if (libDir != null && !libDir.isEmpty()) {
+                Map<String, String> env = builder.environment();
+                String old = env.getOrDefault("LD_LIBRARY_PATH", "");
+                env.put("LD_LIBRARY_PATH", old.isEmpty() ? libDir : libDir + ":" + old);
+            }
+            builder.redirectError(ProcessBuilder.Redirect.DISCARD);
+            Process p = builder.start();
+            process = p;
+            if (stopped) {
+                p.destroyForcibly();
+                return;
+            }
+
+            source = AL10.alGenSources();
+            if (source == 0 || AL10.alGetError() != AL10.AL_NO_ERROR) {
+                LOGGER.warn("VYNDRA audio: OpenAL source not available");
+                return;
+            }
+            AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
+            AL10.alSource3f(source, AL10.AL_POSITION, 0f, 0f, 0f);
+            buffers = new int[BUFFERS];
+            ArrayDeque<Integer> free = new ArrayDeque<>();
+            for (int i = 0; i < BUFFERS; i++) {
+                buffers[i] = AL10.alGenBuffers();
+                free.add(buffers[i]);
+            }
+
+            byte[] chunk = new byte[CHUNK];
+            ByteBuffer direct = ByteBuffer.allocateDirect(CHUNK);
+            InputStream in = p.getInputStream();
+            boolean ended = false;
+            while (!stopped) {
+                int processed = AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED);
+                while (processed-- > 0) free.add(AL10.alSourceUnqueueBuffers(source));
+                AL10.alSourcef(source, AL10.AL_GAIN, gain());
+
+                if (ended) {
+                    if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) break;
+                    Thread.sleep(20);
+                    continue;
+                }
+                if (free.isEmpty()) {
+                    Thread.sleep(10);
+                    continue;
+                }
+                int read = in.readNBytes(chunk, 0, CHUNK);
+                if (read <= 0) {
+                    ended = true;
+                    continue;
+                }
+                read &= ~3; // whole stereo 16-bit frames only
+                if (read == 0) {
+                    ended = true;
+                    continue;
+                }
+                direct.clear();
+                direct.put(chunk, 0, read);
+                direct.flip();
+                int buffer = free.poll();
+                AL10.alBufferData(buffer, AL10.AL_FORMAT_STEREO16, direct, RATE);
+                AL10.alSourceQueueBuffers(source, buffer);
+                if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
+                    AL10.alSourcePlay(source);
+                }
+                if (read < CHUNK) ended = true;
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable error) {
+            if (!stopped) LOGGER.warn("VYNDRA audio failed (the picture keeps playing)", error);
+        } finally {
+            try {
+                if (source != 0) {
+                    AL10.alSourceStop(source);
+                    AL10.alSourcei(source, AL10.AL_BUFFER, 0);
+                    AL10.alDeleteSources(source);
+                }
+                for (int b : buffers) if (b != 0) AL10.alDeleteBuffers(b);
+            } catch (Throwable ignored) {
+                // sound engine already closed
+            }
+            Process p = process;
+            if (p != null) p.destroyForcibly();
+        }
+    }
+
+    private static float gain() {
+        float master = 1f;
+        float records = 1f;
+        try {
+            master = Minecraft.getInstance().options.getSoundSourceVolume(SoundSource.MASTER);
+            records = Minecraft.getInstance().options.getSoundSourceVolume(SoundSource.RECORDS);
+        } catch (RuntimeException ignored) {
+            // options not ready
+        }
+        return Math.max(0f, Math.min(1f, ScreenContent.volume() * master * records));
+    }
+}

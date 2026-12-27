@@ -1,7 +1,7 @@
 package com.vyndra.player.client;
 
 import com.mojang.logging.LogUtils;
-import net.minecraft.client.Minecraft;
+import net.neoforged.fml.loading.FMLPaths;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -59,7 +59,7 @@ public final class ContentFilter {
         if (loaded) return;
         loaded = true;
         Properties p = new Properties();
-        Path file = Minecraft.getInstance().gameDirectory.toPath().resolve("config").resolve("vyndra_cinema_filter.properties");
+        Path file = FMLPaths.GAMEDIR.get().resolve("config").resolve("vyndra_cinema_filter.properties");
         try {
             if (Files.isRegularFile(file)) {
                 try (InputStream in = Files.newInputStream(file)) {
@@ -113,7 +113,7 @@ public final class ContentFilter {
 
     /** Optional data files: a huge domain list and extra words, kept out of the .properties file. */
     private static void loadExtraFiles() {
-        Path dir = Minecraft.getInstance().gameDirectory.toPath().resolve("vyndra_video").resolve("filter");
+        Path dir = FMLPaths.GAMEDIR.get().resolve("vyndra_video").resolve("filter");
         Path domains = dir.resolve("blocked_domains.txt");
         if (Files.isRegularFile(domains)) {
             long[] hashes = new long[1 << 16];

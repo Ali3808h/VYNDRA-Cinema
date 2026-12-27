@@ -18,6 +18,8 @@ public final class VyndraPlayer {
         modEventBus.addListener(VyndraNetwork::registerPayloads);
         modEventBus.addListener(VyndraPlayer::buildCreativeTabs);
         NeoForge.EVENT_BUS.addListener(VyndraCommands::registerCommands);
+        NeoForge.EVENT_BUS.addListener(com.vyndra.player.network.SharedPlayback::onLogin);
+        NeoForge.EVENT_BUS.addListener(com.vyndra.player.network.SharedPlayback::onServerStopping);
     }
 
     private static void buildCreativeTabs(BuildCreativeModeTabContentsEvent event) {

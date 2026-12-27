@@ -21,6 +21,7 @@ public final class ClientConfig {
     private static int maxHeight = 1080;
     private static int cacheDays = 7;
     private static long cacheMaxMb = 1000;
+    private static boolean acceptShared = true;
 
     private ClientConfig() {}
 
@@ -42,11 +43,13 @@ public final class ClientConfig {
                 d.setProperty("maxHeight", "1080");
                 d.setProperty("cacheDays", "7");
                 d.setProperty("cacheMaxMB", "1000");
+                d.setProperty("acceptShared", "true");
                 try (OutputStream out = Files.newOutputStream(file)) {
                     d.store(new java.io.OutputStreamWriter(out, StandardCharsets.UTF_8),
                             "VYNDRA Cinema limits. maxDownloadMB: biggest video/image taken from a link. "
                                     + "maxLocalFileMB: biggest local file (0 = no limit). maxHeight: highest quality the menu offers (360..1080). "
-                                    + "cacheDays / cacheMaxMB: how long and how much downloaded files are kept.");
+                                    + "cacheDays / cacheMaxMB: how long and how much downloaded files are kept. "
+                                    + "acceptShared: false = ignore videos other players/servers show to everyone.");
                 }
                 p = d;
             }
@@ -58,6 +61,7 @@ public final class ClientConfig {
         maxHeight = (int) number(p, "maxHeight", 1080, 360, 1080);
         cacheDays = (int) number(p, "cacheDays", 7, 1, 365);
         cacheMaxMb = number(p, "cacheMaxMB", 1000, 50, 100000);
+        acceptShared = Boolean.parseBoolean(p.getProperty("acceptShared", "true"));
     }
 
     private static long number(Properties p, String key, long fallback, long min, long max) {
@@ -72,6 +76,7 @@ public final class ClientConfig {
     public static long maxDownloadMb() { load(); return maxDownloadMb; }
     public static long maxLocalFileBytes() { load(); return maxLocalFileMb * 1024L * 1024L; }
     public static long maxLocalFileMb() { load(); return maxLocalFileMb; }
+    public static boolean acceptShared() { load(); return acceptShared; }
     public static int maxHeight() { load(); return maxHeight; }
     public static int cacheDays() { load(); return cacheDays; }
     public static long cacheMaxBytes() { load(); return cacheMaxMb * 1024L * 1024L; }

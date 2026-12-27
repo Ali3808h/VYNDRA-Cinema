@@ -39,7 +39,20 @@ public final class VyndraCommands {
                                         .executes(context -> play(context, true)))))
                 .then(Commands.literal("stop")
                         .then(Commands.argument("targets", EntityArgument.players())
-                                .executes(VyndraCommands::stop))));
+                                .executes(VyndraCommands::stop)))
+                // /vyvideo share <link>  : everybody sees it (late joiners too); /vyvideo unshare stops it for everybody
+                .then(Commands.literal("share")
+                        .then(Commands.argument("source", StringArgumentType.greedyString())
+                                .executes(context -> share(context, false))))
+                .then(Commands.literal("shareloop")
+                        .then(Commands.argument("source", StringArgumentType.greedyString())
+                                .executes(context -> share(context, true))))
+                .then(Commands.literal("unshare")
+                        .executes(context -> {
+                            com.vyndra.player.network.SharedPlayback.stopAll();
+                            context.getSource().sendSuccess(() -> Component.literal("[VYNDRA] Shared video stopped for everybody."), true);
+                            return 1;
+                        })));
     }
 
     private static int play(CommandContext<CommandSourceStack> context, boolean loop) throws CommandSyntaxException {
@@ -50,11 +63,21 @@ public final class VyndraCommands {
             return 0;
         }
         for (ServerPlayer player : targets) {
-            PacketDistributor.sendToPlayer(player, new PlayVideoPayload(source, loop));
+            PacketDistributor.sendToPlayer(player, new PlayVideoPayload(source, loop, 0L, false));
         }
         int count = targets.size();
         context.getSource().sendSuccess(() -> Component.literal("[VYNDRA] Play requested for " + count + " player(s)."), false);
         return count;
+    }
+
+    private static int share(CommandContext<CommandSourceStack> context, boolean loop) {
+        String reason = com.vyndra.player.network.SharedPlayback.start(StringArgumentType.getString(context, "source"), loop);
+        if (reason != null) {
+            context.getSource().sendFailure(Component.literal("[VYNDRA] Not shared: " + reason + "."));
+            return 0;
+        }
+        context.getSource().sendSuccess(() -> Component.literal("[VYNDRA] Shared with everybody."), true);
+        return 1;
     }
 
     private static int stop(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {

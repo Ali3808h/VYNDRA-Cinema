@@ -22,6 +22,17 @@ public final class ScreenContent {
     /** true: the picture fills the whole block rectangle (stretched); false: keep the video's aspect ratio with black bars. */
     private static volatile boolean fill = true;
 
+    private static volatile float volume = 1.0f;
+    private static volatile boolean sound = true;
+
+    public static float volume() { return volume; }
+
+    public static void setVolume(float value) { volume = Math.max(0f, Math.min(1f, value)); }
+
+    public static boolean sound() { return sound; }
+
+    public static void setSound(boolean value) { sound = value; }
+
     private static volatile float brightness = 1.0f;
     private static volatile boolean smooth = true;
 

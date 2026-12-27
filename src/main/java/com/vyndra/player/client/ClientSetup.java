@@ -14,5 +14,6 @@ public final class ClientSetup {
     @SubscribeEvent
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
         event.registerBlockEntityRenderer(ModRegistry.SCREEN_BE.get(), ScreenRenderer::new);
+        com.vyndra.player.block.ScreenUiHook.set(ScreenUi::isOpen);
     }
 }

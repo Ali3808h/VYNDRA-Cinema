@@ -27,4 +27,10 @@ public class ScreenBlockEntity extends BlockEntity {
         }
         return false;
     }
+
+    /** Not annotated on purpose: a bigger box while the on-screen menu is open, so it never gets culled by its first block. */
+    public net.minecraft.world.phys.AABB getRenderBoundingBox() {
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(getBlockPos());
+        return com.vyndra.player.block.ScreenUiHook.menuOpen() ? box.inflate(48) : box;
+    }
 }

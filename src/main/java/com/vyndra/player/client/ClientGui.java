@@ -9,4 +9,10 @@ public final class ClientGui {
     public static void openScreenControls() {
         Minecraft.getInstance().setScreen(new ScreenGui());
     }
+
+    public static void screenUse(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos,
+                                 net.minecraft.world.level.block.state.BlockState state,
+                                 net.minecraft.world.phys.BlockHitResult hit) {
+        ScreenUi.use(level, pos, state, hit);
+    }
 }

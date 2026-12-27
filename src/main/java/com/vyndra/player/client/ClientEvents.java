@@ -12,6 +12,7 @@ public final class ClientEvents {
 
     @SubscribeEvent
     public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {
+        ScreenUi.close();
         ClientPlayback.stop();
         com.vyndra.player.block.ScreenGroups.clear();
     }

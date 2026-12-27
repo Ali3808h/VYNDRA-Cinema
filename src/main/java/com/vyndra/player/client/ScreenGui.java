@@ -23,11 +23,12 @@ public class ScreenGui extends Screen {
     private static final int PAGE_SIZE = 4;
     private static final String[] VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".gif"};
     private static final String[] IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"};
-    private static final int[][] QUALITIES = {{640, 360}, {854, 480}, {1280, 720}, {1920, 1080}};
+    static final int[][] QUALITIES = {{640, 360}, {854, 480}, {1280, 720}, {1920, 1080}};
 
     private static Tab tab = Tab.VIDEOS;
     private static String lastSource = "";
-    private static boolean lastLoop = false;
+    static boolean lastLoop = false;
+    private static boolean shareMode = false;
     private static int page = 0;
 
     private EditBox sourceBox;
@@ -46,7 +47,7 @@ public class ScreenGui extends Screen {
     @Override
     protected void init() {
         panelW = Math.min(320, this.width - 16);
-        panelH = 244;
+        panelH = 304;
         panelX = (this.width - panelW) / 2;
         panelY = Math.max(4, (this.height - panelH) / 2);
         int x = panelX + 8;
@@ -95,16 +96,22 @@ public class ScreenGui extends Screen {
         addRenderableWidget(sourceBox);
         y += 24;
 
-        int third = (w - 8) / 3;
+        int quarter = (w - 12) / 4;
         addRenderableWidget(Button.builder(Component.literal("Play"), b -> play())
-                .bounds(x, y, third, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Stop"), b -> ClientPlayback.stop())
-                .bounds(x + third + 4, y, third, 20).build());
+                .bounds(x, y, quarter, 20).build());
+        addRenderableWidget(Button.builder(pauseLabel(), b -> {
+                    if (ClientPlayback.isPaused()) ClientPlayback.resume();
+                    else ClientPlayback.pause();
+                    b.setMessage(pauseLabel());
+                })
+                .bounds(x + quarter + 4, y, quarter, 20).build());
+        addRenderableWidget(Button.builder(Component.literal("Stop"), b -> stopPressed())
+                .bounds(x + 2 * (quarter + 4), y, quarter, 20).build());
         addRenderableWidget(Button.builder(loopLabel(), b -> {
                     lastLoop = !lastLoop;
                     b.setMessage(loopLabel());
                 })
-                .bounds(x + 2 * (third + 4), y, third, 20).build());
+                .bounds(x + 3 * (quarter + 4), y, quarter, 20).build());
         y += 34; // room for the list label
 
         String prefix = tab == Tab.IMAGES ? "images/" : "";
@@ -167,11 +174,46 @@ public class ScreenGui extends Screen {
                 .bounds(x + half + 4, y, half, 20).build());
         y += 24;
         addRenderableWidget(new BrightnessSlider(x, y, w, 20));
+        y += 24;
+        addRenderableWidget(new VolumeSlider(x, y, w, 20));
+        y += 24;
+        addRenderableWidget(Button.builder(soundLabel(), b -> {
+                    ScreenContent.setSound(!ScreenContent.sound());
+                    b.setMessage(soundLabel());
+                })
+                .bounds(x, y, w, 20).build());
         y += 28;
+        addRenderableWidget(Button.builder(modeLabel(), b -> {
+                    shareMode = !shareMode;
+                    b.setMessage(modeLabel());
+                })
+                .bounds(x, y, w, 20).build());
+        y += 24;
         addRenderableWidget(Button.builder(Component.literal("Test pattern"), b -> ClientPlayback.play("pattern", false))
                 .bounds(x, y, half, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Stop"), b -> ClientPlayback.stop())
                 .bounds(x + half + 4, y, half, 20).build());
+    }
+
+    private static Component modeLabel() {
+        return Component.literal(shareMode ? "Mode: SHARED (everyone sees it)" : "Mode: LOCAL (only me)");
+    }
+
+    private static final class VolumeSlider extends AbstractSliderButton {
+        VolumeSlider(int x, int y, int w, int h) {
+            super(x, y, w, h, Component.empty(), ScreenContent.volume());
+            updateMessage();
+        }
+
+        @Override
+        protected void updateMessage() {
+            setMessage(Component.literal("Volume: " + Math.round(this.value * 100) + "%"));
+        }
+
+        @Override
+        protected void applyValue() {
+            ScreenContent.setVolume((float) this.value);
+        }
     }
 
     private static final class BrightnessSlider extends AbstractSliderButton {
@@ -197,14 +239,37 @@ public class ScreenGui extends Screen {
         String value = sourceBox.getValue().trim();
         if (value.isEmpty()) return;
         lastSource = value;
+        if (shareMode) {
+            String lower = value.toLowerCase(java.util.Locale.ROOT);
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+                Minecraft.getInstance().player.displayClientMessage(
+                        Component.literal("[VYNDRA] Shared mode needs a link (http/https)."), false);
+                return;
+            }
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                    new com.vyndra.player.network.ShareRequestPayload(value, lastLoop));
+            return;
+        }
         ClientPlayback.play(value, lastLoop);
     }
 
-    private static Component loopLabel() {
-        return Component.literal(lastLoop ? "Loop: ON" : "Loop: OFF");
+    private static void stopPressed() {
+        if (shareMode) {
+            net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                    com.vyndra.player.network.ShareStopPayload.INSTANCE);
+        }
+        ClientPlayback.stop();
     }
 
-    private static int qualityIndex() {
+    private static Component pauseLabel() {
+        return Component.literal(ClientPlayback.isPaused() ? "Resume" : "Pause");
+    }
+
+    private static Component loopLabel() {
+        return Component.literal(lastLoop ? "Loop:ON" : "Loop:OFF");
+    }
+
+    static int qualityIndex() {
         int best = 1;
         for (int i = 0; i < QUALITIES.length; i++) if (QUALITIES[i][1] == ClientPlayback.height()) best = i;
         return best;
@@ -216,6 +281,11 @@ public class ScreenGui extends Screen {
 
     private static Component fillLabel() {
         return Component.literal(ScreenContent.fill() ? "Picture: fill whole screen" : "Picture: keep aspect ratio");
+    }
+
+    private static Component soundLabel() {
+        return Component.literal(ScreenContent.sound()
+                ? "Sound: ON (links download first)" : "Sound: OFF (links stream instantly)");
     }
 
     private static Component smoothLabel() {
@@ -243,7 +313,7 @@ public class ScreenGui extends Screen {
         };
         String current = ClientPlayback.currentSource();
         if (tab == Tab.SETTINGS) {
-            graphics.drawString(this.font, "Status: " + state, x, panelY + 172, 0xFFAAAAAA);
+            graphics.drawString(this.font, "Status: " + state + (ClientPlayback.isPaused() ? " (paused)" : ""), x, panelY + panelH - 40, 0xFFAAAAAA);
         } else {
             int labelY = panelY + 16 + 26 + 24 + 24 - 2;
             String label = (tab == Tab.IMAGES ? "Images" : "Videos") + " (" + files.size() + ")  -  " + state;
