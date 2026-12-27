@@ -82,14 +82,45 @@ public final class ClientPlayback {
             NativeImage pixels = texture.getPixels();
             if (pixels != null) {
                 synchronized (s.lock) {
-                    ByteBuffer destination = MemoryUtil.memByteBuffer(pixels.getPointer(), W * H * 4);
-                    destination.put(s.front, 0, s.front.length);
+                    long ptr = pixelPointer(pixels);
+                    if (ptr != 0L) {
+                        ByteBuffer destination = MemoryUtil.memByteBuffer(ptr, W * H * 4);
+                        destination.put(s.front, 0, s.front.length);
+                    } else {
+                        // slow fallback: pixel by pixel (RGBA bytes read little-endian = ABGR int)
+                        java.nio.IntBuffer ints = ByteBuffer.wrap(s.front).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+                        for (int y = 0; y < H; y++) {
+                            for (int x = 0; x < W; x++) pixels.setPixelRGBA(x, y, ints.get(y * W + x));
+                        }
+                    }
                     s.newFrame = false;
                 }
                 texture.upload();
             }
         }
         return ID;
+    }
+
+    private static java.lang.reflect.Field pixelsField;
+    private static boolean pixelsFieldLooked;
+
+    /** NativeImage has no public pointer getter in 1.21.1, so read its private "pixels" address once via reflection. */
+    private static long pixelPointer(NativeImage image) {
+        try {
+            if (!pixelsFieldLooked) {
+                pixelsFieldLooked = true;
+                try {
+                    java.lang.reflect.Field f = NativeImage.class.getDeclaredField("pixels");
+                    f.setAccessible(true);
+                    if (f.getType() == long.class) pixelsField = f;
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    com.mojang.logging.LogUtils.getLogger().warn("NativeImage.pixels not accessible, using slow upload", e);
+                }
+            }
+            return pixelsField == null ? 0L : pixelsField.getLong(image);
+        } catch (IllegalAccessException | RuntimeException e) {
+            return 0L;
+        }
     }
 
     private static synchronized void installHook() {
