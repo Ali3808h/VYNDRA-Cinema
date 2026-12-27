@@ -33,6 +33,7 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
                        MultiBufferSource buffers, int packedLight, int packedOverlay) {
         Level level = be.getLevel();
         if (level == null) return;
+        if (be.isRemoved() || !be.getBlockState().is(com.vyndra.player.block.ModRegistry.SCREEN.get())) return;
         if (be.powerChanged()) ScreenGroups.invalidate();
         Direction facing = be.facing();
         ScreenGroups.Rect rect = ScreenGroups.rectFor(level, be.getBlockPos(), facing);

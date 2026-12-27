@@ -38,6 +38,7 @@ public class ScreenBlock extends BaseEntityBlock {
     public static final boolean REQUIRE_POWER = Boolean.parseBoolean(System.getProperty("vyndra.requirePower", "true"));
 
     public static boolean isOn(BlockState state) {
+        if (!state.hasProperty(POWERED)) return false; // the panel was just broken (air): nothing to draw
         return !REQUIRE_POWER || state.getValue(POWERED);
     }
 

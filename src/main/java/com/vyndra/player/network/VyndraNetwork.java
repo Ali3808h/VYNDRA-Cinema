@@ -17,7 +17,7 @@ public final class VyndraNetwork {
         registrar.playToClient(DiagRequestPayload.TYPE, DiagRequestPayload.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(() -> callClient(DIAG_HANDLER, "start", new Class<?>[0])));
         registrar.playToClient(PlayVideoPayload.TYPE, PlayVideoPayload.STREAM_CODEC,
-                (payload, context) -> context.enqueueWork(() -> callClient(PLAYBACK_HANDLER, "play",
+                (payload, context) -> context.enqueueWork(() -> callClient(PLAYBACK_HANDLER, "playFromServer",
                         new Class<?>[] {String.class, boolean.class}, payload.source(), payload.loop())));
         registrar.playToClient(StopVideoPayload.TYPE, StopVideoPayload.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(() -> callClient(PLAYBACK_HANDLER, "stop", new Class<?>[0])));

@@ -48,6 +48,12 @@ public final class ScreenGroups {
 
     private ScreenGroups() {}
 
+    /** Forget everything (leaving a world). */
+    public static void clear() {
+        VERSION.incrementAndGet();
+        CACHE.clear();
+    }
+
     /** Called whenever a screen panel is placed or removed. */
     public static void invalidate() {
         VERSION.incrementAndGet();
@@ -63,6 +69,7 @@ public final class ScreenGroups {
                 && now - entry.time() < 100 + (key & 31)) {
             return entry.rect();
         }
+        if (CACHE.size() > 20000) CACHE.clear(); // safety cap: stale entries of far-away screens
         compute(level, pos, facing, version, now);
         entry = CACHE.get(key);
         if (entry == null) {

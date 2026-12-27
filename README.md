@@ -145,3 +145,9 @@ Right-click a screen with an empty hand (or a non-block item) to open the contro
 ### 0.3.2 — power + fill
 - A screen is ON only when at least one panel of its rectangle gets a redstone signal (lever, button, torch...). Unpowered = plain dark panel. Disable with `-Dvyndra.requirePower=false`. Energy (FE) support is planned for later.
 - Picture now fills the whole block rectangle by default (size = number of blocks). The menu has a toggle to keep the video's aspect ratio instead.
+
+### 0.3.5 — hardening
+Server-sent sources are limited to http(s) links, `pattern`, or a plain file name in `vyndra_video/videos` (absolute paths only from the local menu). FFmpeg protocol whitelist is per source type. Cached FFmpeg lookup, race fix on quick stop/play, clamped resolution/fps settings, bounded screen-group cache, cleanup on world exit, crash-safe rendering of broken panels.
+
+### 0.3.6 — images + quality
+Still images (png/jpg/jpeg/webp/bmp) can be shown on the screen like videos and stay until Stop. The menu has a quality button (360p/480p/720p/1080p) applied on the next Play.

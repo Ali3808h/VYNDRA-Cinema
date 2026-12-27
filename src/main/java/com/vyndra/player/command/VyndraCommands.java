@@ -45,6 +45,10 @@ public final class VyndraCommands {
     private static int play(CommandContext<CommandSourceStack> context, boolean loop) throws CommandSyntaxException {
         Collection<ServerPlayer> targets = EntityArgument.getPlayers(context, "targets");
         String source = StringArgumentType.getString(context, "source").trim();
+        if (source.isEmpty() || source.length() > 1000 || source.indexOf('\n') >= 0 || source.indexOf('\r') >= 0) {
+            context.getSource().sendFailure(Component.literal("[VYNDRA] Invalid source (empty, too long or multi-line)."));
+            return 0;
+        }
         for (ServerPlayer player : targets) {
             PacketDistributor.sendToPlayer(player, new PlayVideoPayload(source, loop));
         }
