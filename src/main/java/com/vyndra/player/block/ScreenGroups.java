@@ -76,7 +76,7 @@ public final class ScreenGroups {
             int u = ScreenGeometry.coord(pos, ScreenGeometry.right(facing));
             int v = ScreenGeometry.coord(pos, ScreenGeometry.up(facing));
             Rect single = new Rect(u, u, v, v);
-            single.powered = ScreenBlock.isOn(level.getBlockState(pos));
+            single.powered = ScreenBlock.panelOn(level, pos, level.getBlockState(pos));
             return single;
         }
         return entry.rect();
@@ -87,7 +87,8 @@ public final class ScreenGroups {
         Direction up = ScreenGeometry.up(facing);
         Direction[] steps = {right, right.getOpposite(), up, up.getOpposite()};
 
-        // 1) find the connected component
+        // 1) find the connected component (only panels with the same owner and the same name belong together)
+        String groupKey = groupKey(level, start);
         Map<Long, BlockPos> members = new HashMap<>();
         ArrayDeque<BlockPos> queue = new ArrayDeque<>();
         members.put(start.asLong(), start);
@@ -100,6 +101,7 @@ public final class ScreenGroups {
                 if (members.containsKey(k)) continue;
                 BlockState other = level.getBlockState(next);
                 if (!other.is(ModRegistry.SCREEN.get()) || other.getValue(ScreenBlock.FACING) != facing) continue;
+                if (!groupKey(level, next).equals(groupKey)) continue;
                 members.put(k, next);
                 queue.add(next);
             }
@@ -123,7 +125,7 @@ public final class ScreenGroups {
                 int u = ScreenGeometry.coord(p, right);
                 int v = ScreenGeometry.coord(p, up);
                 Rect one = new Rect(u, u, v, v);
-                one.powered = ScreenBlock.isOn(level.getBlockState(p));
+                one.powered = ScreenBlock.panelOn(level, p, level.getBlockState(p));
                 CACHE.put(p.asLong(), new Entry(one, version, now, level));
             }
             return;
@@ -148,7 +150,7 @@ public final class ScreenGroups {
             boolean anyPowered = false;
             for (int r = best[3]; r <= best[4]; r++) {
                 for (int c = best[1]; c <= best[2]; c++) {
-                    if (ScreenBlock.isOn(level.getBlockState(cellPos[r][c]))) anyPowered = true;
+                    if (ScreenBlock.panelOn(level, cellPos[r][c], level.getBlockState(cellPos[r][c]))) anyPowered = true;
                 }
             }
             rect.powered = anyPowered;
@@ -160,6 +162,13 @@ public final class ScreenGroups {
                 }
             }
         }
+    }
+
+    private static String groupKey(Level level, BlockPos pos) {
+        if (level.getBlockEntity(pos) instanceof ScreenBlockEntity be) {
+            return (be.owner() == null ? "-" : be.owner().toString()) + "|" + be.name();
+        }
+        return "-|";
     }
 
     /** Largest all-true rectangle (histogram method). Returns {area, colMin, colMax, rowMin, rowMax}. */

@@ -42,6 +42,12 @@ public class ScreenBlock extends BaseEntityBlock {
         return !REQUIRE_POWER || state.getValue(POWERED);
     }
 
+    /** A panel is lit when it has redstone power (if required) and was not switched off with the remote. */
+    public static boolean panelOn(net.minecraft.world.level.Level level, BlockPos pos, BlockState state) {
+        if (!isOn(state)) return false;
+        return !(level.getBlockEntity(pos) instanceof ScreenBlockEntity be) || !be.isForcedOff();
+    }
+
     private static final VoxelShape NORTH = Block.box(0, 0, 14, 16, 16, 16);
     private static final VoxelShape SOUTH = Block.box(0, 0, 0, 16, 16, 2);
     private static final VoxelShape EAST = Block.box(0, 0, 0, 2, 16, 16);
@@ -98,10 +104,13 @@ public class ScreenBlock extends BaseEntityBlock {
 
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player, BlockHitResult hit) {
+        // Plain right-click does not open the settings any more (sneak + attack does). It only presses buttons of an
+        // open on-screen menu, and gives a one-time hint otherwise.
         if (level.isClientSide) {
             com.vyndra.player.client.ClientGui.screenUse(level, pos, state, hit);
+            return ScreenUiHook.menuOpen() ? InteractionResult.sidedSuccess(true) : InteractionResult.PASS;
         }
-        return InteractionResult.sidedSuccess(level.isClientSide);
+        return InteractionResult.PASS;
     }
 
     @Override
@@ -113,6 +122,33 @@ public class ScreenBlock extends BaseEntityBlock {
             level.setBlock(pos, state.setValue(POWERED, signal), 2);
             ScreenGroups.invalidate();
         }
+    }
+
+    @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state, net.minecraft.world.entity.LivingEntity placer, ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        if (level.isClientSide || !(placer instanceof Player player)) return;
+        if (!(level.getBlockEntity(pos) instanceof ScreenBlockEntity be)) return;
+        be.setOwner(player.getUUID(), player.getGameProfile().getName());
+        // join the screen next to it: same name (and the same switch state) so it merges into one picture
+        Direction f = state.getValue(FACING);
+        Direction[] around = {ScreenGeometry.right(f), ScreenGeometry.right(f).getOpposite(), ScreenGeometry.up(f), ScreenGeometry.up(f).getOpposite()};
+        for (Direction d : around) {
+            BlockPos np = pos.relative(d);
+            BlockState ns = level.getBlockState(np);
+            if (ns.is(this) && ns.getValue(FACING) == f && level.getBlockEntity(np) instanceof ScreenBlockEntity other
+                    && player.getUUID().equals(other.owner())) {
+                be.setName(other.name());
+                if (other.isForcedOff()) be.setForcedOff(true);
+                break;
+            }
+        }
+    }
+
+    @Override
+    public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
+        if (level.isClientSide) com.vyndra.player.client.ScreenEffects.broken(level, pos, state);
+        return super.playerWillDestroy(level, pos, state, player);
     }
 
     @Override

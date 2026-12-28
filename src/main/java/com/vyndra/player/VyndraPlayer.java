@@ -20,11 +20,16 @@ public final class VyndraPlayer {
         NeoForge.EVENT_BUS.addListener(VyndraCommands::registerCommands);
         NeoForge.EVENT_BUS.addListener(com.vyndra.player.network.SharedPlayback::onLogin);
         NeoForge.EVENT_BUS.addListener(com.vyndra.player.network.SharedPlayback::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(com.vyndra.player.block.Trust::onServerStarted);
+        NeoForge.EVENT_BUS.addListener(com.vyndra.player.block.Trust::onServerStopping);
+        NeoForge.EVENT_BUS.addListener(com.vyndra.player.block.Trust::onLogin);
+        NeoForge.EVENT_BUS.addListener(com.vyndra.player.block.ScreenAccess::onBreak);
     }
 
     private static void buildCreativeTabs(BuildCreativeModeTabContentsEvent event) {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
             event.accept(ModRegistry.SCREEN_ITEM.get());
+            event.accept(ModRegistry.REMOTE.get());
         }
     }
 }

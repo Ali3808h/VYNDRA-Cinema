@@ -112,25 +112,75 @@ final class ScreenUi {
 
     // ---- interaction ----
 
-    static void use(Level level, BlockPos pos, BlockState state, BlockHitResult hit) {
+    /**
+     * A click on a screen. allowOpen = true (remote, shift+attack) may open the menu; false (plain right-click)
+     * only presses buttons of a menu that is already open.
+     */
+    static void use(Level level, BlockPos pos, BlockState state, BlockHitResult hit, boolean allowOpen) {
         if (!state.hasProperty(ScreenBlock.FACING)) return;
         Direction f = state.getValue(ScreenBlock.FACING);
         ScreenGroups.Rect r = ScreenGroups.rectFor(level, pos, f);
-        float aspect = r.width() / (float) r.height();
-        boolean suitable = r.powered && r.width() >= 3 && r.height() >= 2 && aspect >= 1.2f && aspect <= 3.2f;
-        if (!suitable) {
+        boolean here = matches(f, pos, r);
+        if (!here) {
+            if (!allowOpen) return;
+            com.vyndra.player.block.ScreenBlockEntity owned = ClientAccess.entity(level, pos);
+            if (owned != null && !ClientAccess.canControl(owned)) {
+                ClientAccess.denied(owned);
+                return;
+            }
+            ClientAccess.claimIfFree(level, pos, r);
+            ClientAccess.setTarget(pos, r);
+            float aspect = r.width() / (float) r.height();
+            boolean suitable = r.powered && r.width() >= 3 && r.height() >= 2 && aspect >= 1.2f && aspect <= 3.2f;
             close();
-            ClientGui.openScreenControls();
-            return;
-        }
-        if (hit.getDirection() != f) return; // clicked an edge or the back
-        if (!matches(f, pos, r)) {
-            close();
+            if (!suitable) {
+                ClientGui.openScreenControls();
+                return;
+            }
+            if (hit.getDirection() != f) return; // clicked an edge or the back
             openOn(f, pos, r);
             return;
         }
+        if (hit.getDirection() != f) return;
         double[] c = canvasPoint(pos, f, hit.getLocation(), r);
         handle(hitTest(c[0], c[1], r));
+    }
+
+    private static boolean hinted;
+
+    /** Plain right-click on a closed screen does nothing, so remind the player once how to open the settings. */
+    static void hint() {
+        if (hinted || open) return;
+        hinted = true;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != null) {
+            mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                    "[VYNDRA] Sneak + tap the attack button on the screen to open its settings (or use the Remote)."), true);
+        }
+    }
+
+    /**
+     * Attack button on a screen. Returns true when the event must be cancelled (so the block is not broken):
+     * sneaking opens the settings, and while the menu is open the attack button presses its buttons.
+     */
+    static boolean attack(Level level, BlockPos pos, boolean sneaking, boolean fresh) {
+        BlockState state = level.getBlockState(pos);
+        if (!state.hasProperty(ScreenBlock.FACING)) return false;
+        com.vyndra.player.block.ScreenBlockEntity owned = ClientAccess.entity(level, pos);
+        if (owned != null && !ClientAccess.canControl(owned)) { // somebody else's screen: no opening, no breaking
+            if (fresh) ClientAccess.denied(owned);
+            return true;
+        }
+        Direction f = state.getValue(ScreenBlock.FACING);
+        ScreenGroups.Rect r = ScreenGroups.rectFor(level, pos, f);
+        boolean menuHere = matches(f, pos, r);
+        if (!menuHere && !sneaking) return false; // normal breaking
+        if (!fresh) return true;                  // button still held down from before: ignore, do not break
+        HitResult hr = Minecraft.getInstance().hitResult;
+        if (hr instanceof BlockHitResult bhr && hr.getType() == HitResult.Type.BLOCK && bhr.getBlockPos().equals(pos)) {
+            use(level, pos, state, bhr, true);
+        }
+        return true;
     }
 
     private static void openOn(Direction f, BlockPos pos, ScreenGroups.Rect r) {
@@ -187,13 +237,14 @@ final class ScreenUi {
     static void update(Level level, ScreenGroups.Rect rect) {
         if (!open) return;
         Minecraft mc = Minecraft.getInstance();
+        double limit = mc.player != null && RemotePointer.holding(mc.player) ? 80 : 48;
         if (mc.player == null || mc.level != level || !rect.powered
-                || mc.player.distanceToSqr(anchor.getX() + 0.5, anchor.getY() + 0.5, anchor.getZ() + 0.5) > 48 * 48) {
+                || mc.player.distanceToSqr(anchor.getX() + 0.5, anchor.getY() + 0.5, anchor.getZ() + 0.5) > limit * limit) {
             close();
             return;
         }
         hoverX = hoverY = -1;
-        HitResult hr = mc.hitResult;
+        HitResult hr = RemotePointer.holding(mc.player) ? RemotePointer.current() : mc.hitResult;
         if (hr instanceof BlockHitResult bhr && hr.getType() == HitResult.Type.BLOCK) {
             BlockState s = level.getBlockState(bhr.getBlockPos());
             if (s.hasProperty(ScreenBlock.FACING) && s.getValue(ScreenBlock.FACING) == facing

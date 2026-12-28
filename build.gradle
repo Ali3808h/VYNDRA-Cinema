@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '0.6.0-video-c-touch'
+version = '0.7.1-c5-3d-sound'
 
 base {
     archivesName = 'vyndra_player'

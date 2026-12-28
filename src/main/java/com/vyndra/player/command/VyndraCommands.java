@@ -24,6 +24,24 @@ public final class VyndraCommands {
 
     public static void registerCommands(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+        // /vytrust add|remove <player>, /vytrust list : let friends control your screens (no operator needed)
+        dispatcher.register(Commands.literal("vytrust")
+                .then(Commands.literal("add").then(Commands.argument("player", EntityArgument.player())
+                        .executes(context -> trust(context, true))))
+                .then(Commands.literal("remove").then(Commands.argument("player", EntityArgument.player())
+                        .executes(context -> trust(context, false))))
+                .then(Commands.literal("list").executes(context -> {
+                    ServerPlayer me = context.getSource().getPlayerOrException();
+                    StringBuilder sb = new StringBuilder();
+                    for (java.util.UUID id : com.vyndra.player.block.Trust.trustedOf(me.getUUID())) {
+                        ServerPlayer p = context.getSource().getServer().getPlayerList().getPlayer(id);
+                        if (sb.length() > 0) sb.append(", ");
+                        sb.append(p != null ? p.getGameProfile().getName() : id.toString());
+                    }
+                    String text = sb.length() == 0 ? "nobody" : sb.toString();
+                    context.getSource().sendSuccess(() -> Component.literal("[VYNDRA] Players who may control your screens: " + text), false);
+                    return 1;
+                })));
         dispatcher.register(Commands.literal("vyvideo")
                 .requires(source -> source.hasPermission(2))
                 .then(Commands.literal("diag")
@@ -53,6 +71,23 @@ public final class VyndraCommands {
                             context.getSource().sendSuccess(() -> Component.literal("[VYNDRA] Shared video stopped for everybody."), true);
                             return 1;
                         })));
+    }
+
+    private static int trust(CommandContext<CommandSourceStack> context, boolean add) throws CommandSyntaxException {
+        ServerPlayer me = context.getSource().getPlayerOrException();
+        ServerPlayer other = EntityArgument.getPlayer(context, "player");
+        if (other.getUUID().equals(me.getUUID())) {
+            context.getSource().sendFailure(Component.literal("[VYNDRA] That is you."));
+            return 0;
+        }
+        if (add) com.vyndra.player.block.Trust.add(me.getUUID(), other.getUUID());
+        else com.vyndra.player.block.Trust.remove(me.getUUID(), other.getUUID());
+        com.vyndra.player.block.Trust.sync(other);
+        String name = other.getGameProfile().getName();
+        context.getSource().sendSuccess(() -> Component.literal(add
+                ? "[VYNDRA] " + name + " may now control your screens."
+                : "[VYNDRA] " + name + " can no longer control your screens."), false);
+        return 1;
     }
 
     private static int play(CommandContext<CommandSourceStack> context, boolean loop) throws CommandSyntaxException {

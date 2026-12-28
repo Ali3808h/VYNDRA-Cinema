@@ -33,6 +33,9 @@ public final class ModRegistry {
     public static final DeferredItem<BlockItem> SCREEN_ITEM =
             ITEMS.register("screen", () -> new BlockItem(SCREEN.get(), new Item.Properties()));
 
+    public static final DeferredItem<RemoteItem> REMOTE =
+            ITEMS.register("remote", () -> new RemoteItem(new Item.Properties().stacksTo(1)));
+
     public static final Supplier<BlockEntityType<ScreenBlockEntity>> SCREEN_BE =
             BLOCK_ENTITIES.register("screen",
                     () -> BlockEntityType.Builder.of(ScreenBlockEntity::new, SCREEN.get()).build(null));

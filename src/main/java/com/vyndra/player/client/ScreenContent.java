@@ -25,6 +25,22 @@ public final class ScreenContent {
     private static volatile float volume = 1.0f;
     private static volatile boolean sound = true;
 
+    /** 3D sound: mono, comes from the screen (left/right/distance). false = flat stereo. Applies to the next Play. */
+    private static volatile boolean spatial = true;
+
+    public static boolean spatial() { return spatial; }
+
+    public static void setSpatial(boolean value) { spatial = value; }
+
+    private static volatile boolean muted;
+
+    public static boolean muted() { return muted; }
+
+    public static void setMuted(boolean value) { muted = value; }
+
+    /** What the speakers use: 0 while muted. */
+    public static float effectiveVolume() { return muted ? 0f : volume; }
+
     public static float volume() { return volume; }
 
     public static void setVolume(float value) { volume = Math.max(0f, Math.min(1f, value)); }

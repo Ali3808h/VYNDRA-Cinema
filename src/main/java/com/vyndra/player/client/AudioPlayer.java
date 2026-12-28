@@ -22,6 +22,7 @@ final class AudioPlayer {
     private static final int CHUNK = 16384;
     private static final int BUFFERS = 6;
 
+    private final boolean spatial = ScreenContent.spatial();
     private final String ffmpeg;
     private final String libDir;
     private final String file;
@@ -59,7 +60,7 @@ final class AudioPlayer {
                 command.add("-ss");
                 command.add(String.format(java.util.Locale.ROOT, "%.3f", startAt));
             }
-            command.addAll(List.of("-i", file, "-vn", "-sn", "-ac", "2", "-ar", String.valueOf(RATE), "-f", "s16le", "pipe:1"));
+            command.addAll(List.of("-i", file, "-vn", "-sn", "-ac", spatial ? "1" : "2", "-ar", String.valueOf(RATE), "-f", "s16le", "pipe:1"));
             ProcessBuilder builder = new ProcessBuilder(command);
             if (libDir != null && !libDir.isEmpty()) {
                 Map<String, String> env = builder.environment();
@@ -81,6 +82,7 @@ final class AudioPlayer {
             }
             AL10.alSourcei(source, AL10.AL_SOURCE_RELATIVE, AL10.AL_TRUE);
             AL10.alSource3f(source, AL10.AL_POSITION, 0f, 0f, 0f);
+            if (spatial) AL10.alSourcef(source, AL10.AL_ROLLOFF_FACTOR, 0f); // distance fade is done by SoundSpot
             buffers = new int[BUFFERS];
             ArrayDeque<Integer> free = new ArrayDeque<>();
             for (int i = 0; i < BUFFERS; i++) {
@@ -95,7 +97,12 @@ final class AudioPlayer {
             while (!stopped) {
                 int processed = AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED);
                 while (processed-- > 0) free.add(AL10.alSourceUnqueueBuffers(source));
-                AL10.alSourcef(source, AL10.AL_GAIN, gain());
+                float g = gain();
+                if (spatial && SoundSpot.valid) {
+                    AL10.alSource3f(source, AL10.AL_POSITION, SoundSpot.rx, SoundSpot.ry, SoundSpot.rz);
+                    g *= SoundSpot.factor;
+                }
+                AL10.alSourcef(source, AL10.AL_GAIN, g);
 
                 if (ended) {
                     if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) break;
@@ -111,7 +118,7 @@ final class AudioPlayer {
                     ended = true;
                     continue;
                 }
-                read &= ~3; // whole stereo 16-bit frames only
+                read &= spatial ? ~1 : ~3; // whole 16-bit frames only
                 if (read == 0) {
                     ended = true;
                     continue;
@@ -120,7 +127,7 @@ final class AudioPlayer {
                 direct.put(chunk, 0, read);
                 direct.flip();
                 int buffer = free.poll();
-                AL10.alBufferData(buffer, AL10.AL_FORMAT_STEREO16, direct, RATE);
+                AL10.alBufferData(buffer, spatial ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16, direct, RATE);
                 AL10.alSourceQueueBuffers(source, buffer);
                 if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
                     AL10.alSourcePlay(source);
@@ -156,6 +163,6 @@ final class AudioPlayer {
         } catch (RuntimeException ignored) {
             // options not ready
         }
-        return Math.max(0f, Math.min(1f, ScreenContent.volume() * master * records));
+        return Math.max(0f, Math.min(1f, ScreenContent.effectiveVolume() * master * records));
     }
 }

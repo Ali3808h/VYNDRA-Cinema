@@ -32,6 +32,8 @@ public class ScreenGui extends Screen {
     private static int page = 0;
 
     private EditBox sourceBox;
+    private EditBox nameBox;
+    private int chanLabelY = -1;
     private List<String> files = new ArrayList<>();
     private int panelX, panelY, panelW, panelH;
 
@@ -143,6 +145,48 @@ public class ScreenGui extends Screen {
         addRenderableWidget(next);
         addRenderableWidget(Button.builder(Component.literal("Refresh"), b -> rebuildWidgets())
                 .bounds(x + navW + 4, y, w - 2 * navW - 8, 18).build());
+
+        // channels: Shift + 1..9 with the remote plays them
+        y += 24;
+        chanLabelY = y;
+        y += 11;
+        int cw = (w - 16) / 9;
+        for (int n = 1; n <= 9; n++) {
+            final int ch = n;
+            boolean has = !Channels.get(n).isEmpty();
+            addRenderableWidget(Button.builder(Component.literal(has ? "\u00a7a" + n : String.valueOf(n)), b -> assignChannel(ch))
+                    .bounds(x + (n - 1) * (cw + 2), y, cw, 18).build());
+        }
+    }
+
+    private void assignChannel(int n) {
+        String value = sourceBox.getValue().trim();
+        if (value.isEmpty()) {
+            ClientAccess.toast("Pick a file or type a link first, then press the channel number.");
+            return;
+        }
+        Channels.set(n, value);
+        ClientAccess.toast("Channel " + n + " = " + Channels.label(value) + "  (Shift + " + n + " with the remote)");
+        rebuildWidgets();
+    }
+
+    private com.vyndra.player.block.ScreenBlockEntity targetBe() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || ClientAccess.targetPos == null) return null;
+        return ClientAccess.entity(mc.level, ClientAccess.targetPos);
+    }
+
+    private void renamePressed() {
+        com.vyndra.player.block.ScreenBlockEntity be = targetBe();
+        if (be == null) {
+            ClientAccess.toast("Open this menu from a screen to rename it.");
+            return;
+        }
+        if (!ClientAccess.canControl(be)) {
+            ClientAccess.denied(be);
+            return;
+        }
+        ClientAccess.sendTarget(com.vyndra.player.block.ScreenAccess.ACTION_RENAME, nameBox.getValue());
     }
 
     // ---- Settings ----
@@ -181,7 +225,12 @@ public class ScreenGui extends Screen {
                     ScreenContent.setSound(!ScreenContent.sound());
                     b.setMessage(soundLabel());
                 })
-                .bounds(x, y, w, 20).build());
+                .bounds(x, y, half, 20).build());
+        addRenderableWidget(Button.builder(spatialLabel(), b -> {
+                    ScreenContent.setSpatial(!ScreenContent.spatial());
+                    b.setMessage(spatialLabel());
+                })
+                .bounds(x + half + 4, y, half, 20).build());
         y += 28;
         addRenderableWidget(Button.builder(modeLabel(), b -> {
                     shareMode = !shareMode;
@@ -193,6 +242,15 @@ public class ScreenGui extends Screen {
                 .bounds(x, y, half, 20).build());
         addRenderableWidget(Button.builder(Component.literal("Stop"), b -> ClientPlayback.stop())
                 .bounds(x + half + 4, y, half, 20).build());
+        y += 24;
+        com.vyndra.player.block.ScreenBlockEntity be = targetBe();
+        nameBox = new EditBox(this.font, x, y, w - 70, 18, Component.literal("Screen name"));
+        nameBox.setMaxLength(24);
+        nameBox.setHint(Component.literal("Screen name"));
+        nameBox.setValue(be == null ? "" : be.name());
+        addRenderableWidget(nameBox);
+        addRenderableWidget(Button.builder(Component.literal("Rename"), b -> renamePressed())
+                .bounds(x + w - 66, y, 66, 18).build());
     }
 
     private static Component modeLabel() {
@@ -284,8 +342,11 @@ public class ScreenGui extends Screen {
     }
 
     private static Component soundLabel() {
-        return Component.literal(ScreenContent.sound()
-                ? "Sound: ON (links download first)" : "Sound: OFF (links stream instantly)");
+        return Component.literal(ScreenContent.sound() ? "Sound: ON" : "Sound: OFF");
+    }
+
+    private static Component spatialLabel() {
+        return Component.literal(ScreenContent.spatial() ? "3D sound (next play)" : "Flat stereo (next play)");
     }
 
     private static Component smoothLabel() {
@@ -303,7 +364,9 @@ public class ScreenGui extends Screen {
 
         super.render(graphics, mouseX, mouseY, partialTick);
 
-        graphics.drawCenteredString(this.font, this.title, this.width / 2, panelY + 3, 0xFFFFFFFF);
+        com.vyndra.player.block.ScreenBlockEntity owner = targetBe();
+        String heading = owner == null ? "VYNDRA Screen" : "VYNDRA - " + owner.title();
+        graphics.drawCenteredString(this.font, shorten(heading, panelW - 16), this.width / 2, panelY + 3, 0xFFFFFFFF);
 
         int x = panelX + 8;
         String state = switch (ScreenContent.mode()) {
@@ -315,6 +378,9 @@ public class ScreenGui extends Screen {
         if (tab == Tab.SETTINGS) {
             graphics.drawString(this.font, "Status: " + state + (ClientPlayback.isPaused() ? " (paused)" : ""), x, panelY + panelH - 40, 0xFFAAAAAA);
         } else {
+            if (chanLabelY >= 0) {
+                graphics.drawString(this.font, "Save as channel (Shift + 1-9 with the remote):", x, chanLabelY, 0xFFAAAAAA);
+            }
             int labelY = panelY + 16 + 26 + 24 + 24 - 2;
             String label = (tab == Tab.IMAGES ? "Images" : "Videos") + " (" + files.size() + ")  -  " + state;
             graphics.drawString(this.font, label, x, labelY + 4, 0xFFAAAAAA);

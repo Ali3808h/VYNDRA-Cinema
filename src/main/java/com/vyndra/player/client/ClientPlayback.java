@@ -90,10 +90,17 @@ public final class ClientPlayback {
             return;
         }
         play(s, loop, true, Math.max(0L, offsetMs) / 1000.0);
+        sharedContent = shared;
     }
+
+    /** true while what plays came from a server "show to everyone" broadcast: then every screen shows it. */
+    private static volatile boolean sharedContent;
+
+    public static boolean isShared() { return sharedContent; }
 
     public static void play(String source, boolean loop) {
         play(source, loop, false, 0.0);
+        sharedContent = false;
     }
 
     private static void play(String source, boolean loop, boolean fromServer, double startSeconds) {
@@ -106,6 +113,7 @@ public final class ClientPlayback {
                 return;
             }
         }
+        startedAt = System.currentTimeMillis();
         if (trimmed.equalsIgnoreCase("pattern")) {
             ScreenContent.setMode(ScreenContent.Mode.PATTERN);
             return;
@@ -118,6 +126,7 @@ public final class ClientPlayback {
     }
 
     public static void stop() {
+        sharedContent = false;
         Session s = session;
         session = null;
         paused = false;
@@ -128,6 +137,10 @@ public final class ClientPlayback {
     // ---- pause / resume (the picture freezes on the last frame; resume restarts from the same second) ----
 
     private static boolean paused;
+    private static volatile long startedAt = System.currentTimeMillis();
+
+    /** How long the current playback (or test pattern) has been running. */
+    public static long playingForMs() { return System.currentTimeMillis() - startedAt; }
     private static String pausedSource = "";
     private static boolean pausedLoop;
     private static boolean pausedFromServer;

@@ -10,6 +10,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.Level;
 
@@ -34,18 +35,39 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         Level level = be.getLevel();
         if (level == null) return;
         if (be.isRemoved() || !be.getBlockState().is(com.vyndra.player.block.ModRegistry.SCREEN.get())) return;
+        com.vyndra.player.block.ScreenRegistry.add(be.getBlockPos());
+        RemotePointer.update(level, partialTick);
         if (be.powerChanged()) ScreenGroups.invalidate();
         Direction facing = be.facing();
         ScreenGroups.Rect rect = ScreenGroups.rectFor(level, be.getBlockPos(), facing);
-        if (!rect.powered) return; // no redstone signal: screen is off (plain dark panel)
-        if (ScreenUi.isOpen() && ScreenUiRenderer.isMaster(be, facing, rect)) {
-            ScreenUi.update(level, rect);
-            if (ScreenUi.isOpen()) ScreenUiRenderer.draw(be, facing, rect, poseStack, buffers);
+        Direction right = ScreenGeometry.right(facing);
+        Direction up = ScreenGeometry.up(facing);
+        BlockPos bp = be.getBlockPos();
+        String key = facing.ordinal() + ":" + ScreenGeometry.coord(bp, facing) + ":" + rect.uMin + ":" + rect.uMax
+                + ":" + rect.vMin + ":" + rect.vMax;
+        if (ScreenGeometry.coord(bp, right) == rect.uMin && ScreenGeometry.coord(bp, up) == rect.vMax) {
+            // top-left panel: plays the switch-on/off effects once for the whole screen, at its centre
+            double cu = (rect.width() - 1) / 2.0, cv = (rect.height() - 1) / 2.0;
+            ScreenEffects.track(key, rect.powered, level,
+                    bp.getX() + 0.5 + right.getStepX() * cu - up.getStepX() * cv - facing.getStepX() * 0.3,
+                    bp.getY() + 0.5 + right.getStepY() * cu - up.getStepY() * cv - facing.getStepY() * 0.3,
+                    bp.getZ() + 0.5 + right.getStepZ() * cu - up.getStepZ() * cv - facing.getStepZ() * 0.3);
+        }
+        float[] anim = ScreenEffects.animation(key);
+        if (!rect.powered && anim == null) return; // no power: screen is off (plain dark panel)
+        if (rect.powered) {
+            if (ScreenUi.isOpen() && ScreenUiRenderer.isMaster(be, facing, rect)) {
+                ScreenUi.update(level, rect);
+                if (ScreenUi.isOpen()) ScreenUiRenderer.draw(be, facing, rect, poseStack, buffers);
+            }
+            if (!ScreenUi.isOpen() && RemotePointer.isAt(be.getBlockPos()) && ClientAccess.canControl(be)) {
+                RemotePointer.drawDot(be, facing, poseStack, buffers);
+            }
         }
         net.minecraft.resources.ResourceLocation picture = ScreenContent.current();
         if (picture == null) return;
-        Direction right = ScreenGeometry.right(facing);
-        Direction up = ScreenGeometry.up(facing);
+        // what you play yourself shows only on screens you may control; a server broadcast shows on all of them
+        if (!ClientPlayback.isShared() && !ClientAccess.canControl(be)) return;
 
         int groupW = rect.width();
         int groupH = rect.height();
@@ -74,6 +96,13 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
             fy1 = 1 - fy0;
         }
 
+        if (anim != null) { // old-TV collapse / expand
+            fx0 = 0.5f + (fx0 - 0.5f) * anim[0];
+            fx1 = 0.5f + (fx1 - 0.5f) * anim[0];
+            fy0 = 0.5f + (fy0 - 0.5f) * anim[1];
+            fy1 = 0.5f + (fy1 - 0.5f) * anim[1];
+        }
+
         float ix0 = Math.max(su0, fx0), ix1 = Math.min(su1, fx1);
         float iy0 = Math.max(sy0, fy0), iy1 = Math.min(sy1, fy1);
         if (ix1 <= ix0 || iy1 <= iy0) return;
@@ -96,7 +125,7 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         VertexConsumer buffer = buffers.getBuffer(RenderType.text(picture));
         PoseStack.Pose pose = poseStack.last();
         int light = LightTexture.FULL_BRIGHT;
-        int shade = Math.round(255f * ScreenContent.brightness());
+        int shade = anim != null ? 255 : Math.round(255f * ScreenContent.brightness());
 
         // counter-clockwise as seen from the front: bottom-left, bottom-right, top-right, top-left
         vertex(buffer, pose, cx, cy, cz, right, up, a0, bBottom, tu0, tv1, light, shade);

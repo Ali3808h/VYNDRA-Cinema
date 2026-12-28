@@ -176,3 +176,20 @@ Sound: a second FFmpeg decodes the audio track of the local/cached file to PCM a
 ### 0.6.0 — touch menu, shared playback
 - Right-click a powered screen of 3x2 or bigger: playback pauses and a menu is drawn on the screen (aim + right-click on a button; hover highlight + pointer dot). Small, tall or unpowered screens open the normal menu.
 - Shared mode: menu > Settings > Mode. The server checks permission (`-Dvyndra.sharePermission=2` by default, 0 = everybody) and the content filter, then shows it to everybody; late joiners start at the right second. Links only. `/vyvideo share|shareloop <link>` and `/vyvideo unshare`. Players can opt out with `acceptShared=false`.
+
+### 0.6.1 — remote, watchdog
+- VYNDRA Remote (craft: redstone torch over 2 iron ingots): hold it, a red dot shows where you point (up to 64 blocks); right-click presses the on-screen buttons (and opens the menu). Works with the touch menu from far away.
+- Watchdog: playback (sound included) stops when no powered screen is loaded within 160 blocks (power cut, screens broken, walked away), and pauses while the single-player pause screen is open.
+
+### 0.6.2 — how to open the settings
+Plain right-click no longer opens anything. Sneak + attack button on a screen opens its settings (touch menu, or the normal menu on small/unpowered screens) and does not break it; without sneaking the attack button breaks it as usual. While the on-screen menu is open, right-click or attack presses the button you aim at. The Remote opens/presses from far away.
+
+### 0.7.0 — owners, remote model, keys, effects
+- Every screen has an owner (set when placed) and a name. Only the owner (or players added with `/vytrust add <player>`, or operators) can open its menu, use the remote on it, or break it. Screens merge only when owner AND name match, so a neighbour's screen stays separate. Old screens without owner are claimed by the first player who uses them. Your own video shows only on screens you control; a server "Shared" video shows on all.
+- One remote controls all of your screens: it acts on the screen it points at. Right-click opens the menu, Shift + attack switches the screen on/off (state saved with the screen; redstone is still required).
+- With the remote in hand: Shift + 1..9 plays channels (assign them in the menu: pick a file, press 1-9). Other keys are in Options > Controls > VYNDRA Cinema (P play/pause, O stop, [ ] volume, M mute, K loop, , . channels, R power).
+- Effects: switch-on/off sounds and an old-TV line collapse, glass + sparks when a panel is broken.
+- Fixed: the Shared-mode packets (client to server) were never registered; shared playback now works.
+
+### 0.7.1 — 3D sound
+Sound now comes from the nearest powered screen you can hear: it gets quieter with distance (full within 5 blocks, silent at 40) and pans left/right/behind as you turn. 3D sound is mono (OpenAL only positions mono sources); the Settings button "Flat stereo" switches back to normal stereo (applies on the next Play).

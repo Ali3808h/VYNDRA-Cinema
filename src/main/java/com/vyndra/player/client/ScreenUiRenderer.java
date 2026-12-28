@@ -17,7 +17,7 @@ import org.joml.Matrix4f;
 
 /** Draws the touch menu over a screen. Only the top-left panel of the screen draws it (spanning the whole rectangle). */
 final class ScreenUiRenderer {
-    private static final ResourceLocation WHITE =
+    static final ResourceLocation WHITE =
             ResourceLocation.fromNamespaceAndPath(VyndraPlayer.MOD_ID, "textures/misc/white.png");
 
     private ScreenUiRenderer() {}
@@ -74,7 +74,7 @@ final class ScreenUiRenderer {
         poseStack.pushPose();
         poseStack.mulPose(m);
         Matrix4f pm = poseStack.last().pose();
-        text(font, "VYNDRA Screen", cw / 2f, 8f, 0xFFFFFFFF, pm, buffers, true);
+        text(font, be.title(), cw / 2f, 8f, 0xFFFFFFFF, pm, buffers, true);
         String line = ScreenUi.status() + "  -  " + ScreenUi.shortSource((int) (cw / 6f) - 14);
         text(font, line, cw / 2f, 22f, 0xFFA8D8A8, pm, buffers, true);
         for (ScreenUi.Btn b : ScreenUi.layout(cw)) {

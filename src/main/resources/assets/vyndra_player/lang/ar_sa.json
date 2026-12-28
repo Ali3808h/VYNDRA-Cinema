@@ -1,3 +1,14 @@
 {
-  "block.vyndra_player.screen": "شاشة VYNDRA"
+  "block.vyndra_player.screen": "شاشة VYNDRA",
+  "item.vyndra_player.remote": "ريموت VYNDRA",
+  "key.categories.vyndra_player": "سينما VYNDRA",
+  "key.vyndra_player.play_pause": "الريموت: تشغيل / إيقاف مؤقت",
+  "key.vyndra_player.stop": "الريموت: إيقاف",
+  "key.vyndra_player.volume_up": "الريموت: رفع الصوت",
+  "key.vyndra_player.volume_down": "الريموت: خفض الصوت",
+  "key.vyndra_player.mute": "الريموت: كتم",
+  "key.vyndra_player.loop": "الريموت: تكرار",
+  "key.vyndra_player.next_channel": "الريموت: القناة التالية",
+  "key.vyndra_player.prev_channel": "الريموت: القناة السابقة",
+  "key.vyndra_player.power": "الريموت: تشغيل / إطفاء الشاشة"
 }

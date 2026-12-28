@@ -1,3 +1,14 @@
 {
-  "block.vyndra_player.screen": "VYNDRA Screen"
+  "block.vyndra_player.screen": "VYNDRA Screen",
+  "item.vyndra_player.remote": "VYNDRA Remote",
+  "key.categories.vyndra_player": "VYNDRA Cinema",
+  "key.vyndra_player.play_pause": "Remote: play / pause",
+  "key.vyndra_player.stop": "Remote: stop",
+  "key.vyndra_player.volume_up": "Remote: volume up",
+  "key.vyndra_player.volume_down": "Remote: volume down",
+  "key.vyndra_player.mute": "Remote: mute",
+  "key.vyndra_player.loop": "Remote: loop on/off",
+  "key.vyndra_player.next_channel": "Remote: next channel",
+  "key.vyndra_player.prev_channel": "Remote: previous channel",
+  "key.vyndra_player.power": "Remote: screen on/off"
 }
