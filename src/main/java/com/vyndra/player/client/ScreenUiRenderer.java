@@ -31,6 +31,14 @@ final class ScreenUiRenderer {
                 && ScreenGeometry.coord(be.getBlockPos(), up) == rect.vMax;
     }
 
+    /** True for the top-left panel of a screen (it draws the boot logo and the home screen over the whole rectangle). */
+    static boolean isTopLeft(ScreenBlockEntity be, Direction facing, ScreenGroups.Rect rect) {
+        Direction right = ScreenGeometry.right(facing);
+        Direction up = ScreenGeometry.up(facing);
+        return ScreenGeometry.coord(be.getBlockPos(), right) == rect.uMin
+                && ScreenGeometry.coord(be.getBlockPos(), up) == rect.vMax;
+    }
+
     static void draw(ScreenBlockEntity be, Direction facing, ScreenGroups.Rect rect, PoseStack poseStack,
                      MultiBufferSource buffers) {
         Direction right = ScreenGeometry.right(facing);
@@ -83,14 +91,14 @@ final class ScreenUiRenderer {
         poseStack.popPose();
     }
 
-    private static void text(Font font, String s, float x, float y, int color, Matrix4f pm,
+    static void text(Font font, String s, float x, float y, int color, Matrix4f pm,
                              MultiBufferSource buffers, boolean center) {
         float px = center ? x - font.width(s) / 2f : x;
         font.drawInBatch(s, px, y, color, false, pm, buffers, Font.DisplayMode.NORMAL, 0, LightTexture.FULL_BRIGHT);
     }
 
     /** A flat colored rectangle in canvas units (x right, y down), lifted a little toward the viewer. */
-    private static void quad(VertexConsumer vc, PoseStack.Pose pose, float ox, float oy, float oz,
+    static void quad(VertexConsumer vc, PoseStack.Pose pose, float ox, float oy, float oz,
                              Direction right, Direction up, Direction n, float k,
                              float x, float y, float w, float h, int argb, float lift) {
         float[][] corners = {{x, y + h}, {x + w, y + h}, {x + w, y}, {x, y}}; // CCW seen from the front

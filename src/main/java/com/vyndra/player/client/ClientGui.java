@@ -10,6 +10,12 @@ public final class ClientGui {
         Minecraft.getInstance().setScreen(new ScreenGui());
     }
 
+    /** Opens the menu on an app tab of the smart-TV home: YOUTUBE, VIDEOS, IMAGES or SETTINGS. */
+    static void openScreenControls(String tab) {
+        ScreenGui.selectTab(tab);
+        Minecraft.getInstance().setScreen(new ScreenGui());
+    }
+
     public static void screenUse(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos,
                                  net.minecraft.world.level.block.state.BlockState state,
                                  net.minecraft.world.phys.BlockHitResult hit) {

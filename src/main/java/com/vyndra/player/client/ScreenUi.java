@@ -22,7 +22,12 @@ import java.util.Locale;
  * The menu is per player (client side), like the playback.
  */
 final class ScreenUi {
-    enum Action { NONE, CONTINUE, STOP, LOOP, QUALITY, FIT, VOL_DOWN, VOL_UP, SOUND, FILES }
+    enum Action { NONE, CONTINUE, STOP, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, FILES }
+
+    /** Apps on the smart-TV home screen. */
+    enum Tile { YOUTUBE, VIDEOS, IMAGES, SETTINGS }
+
+    record HomeTile(Tile tile, String label, float x, float y, float w, float h) {}
 
     record Btn(Action action, String label, float x, float y, float w, float h) {}
 
@@ -71,8 +76,8 @@ final class ScreenUi {
 
         y += h + g;
         float w2 = (inner - g) / 2f;
-        list.add(new Btn(Action.QUALITY, "Quality: " + ScreenGui.QUALITIES[ScreenGui.qualityIndex()][1] + "p", m, y, w2, h));
-        list.add(new Btn(Action.FIT, ScreenContent.fill() ? "Fit: Fill" : "Fit: Aspect", m + w2 + g, y, w2, h));
+        list.add(new Btn(Action.FIT, ScreenContent.fill() ? "Fit: Fill" : "Fit: Aspect", m, y, w2, h));
+        list.add(new Btn(Action.SOUND, ScreenContent.sound() ? "Sound: ON" : "Sound: OFF", m + w2 + g, y, w2, h));
 
         y += h + g;
         float side = 40f;
@@ -81,10 +86,52 @@ final class ScreenUi {
         list.add(new Btn(Action.VOL_UP, "+", m + inner - side, y, side, h));
 
         y += h + g;
-        list.add(new Btn(Action.SOUND, ScreenContent.sound() ? "Sound: ON" : "Sound: OFF", m, y, w2, h));
-        list.add(new Btn(Action.FILES, "Link / Files", m + w2 + g, y, w2, h));
+        list.add(new Btn(Action.FILES, "Apps / Link / Files", m, y, inner, h));
         return list;
     }
+
+    /** True when the whole screen is big enough (and powered) for the on-screen menu and the home screen. */
+    static boolean suitable(ScreenGroups.Rect r) {
+        float aspect = r.width() / (float) r.height();
+        return r.powered && r.width() >= 3 && r.height() >= 2 && aspect >= 1.2f && aspect <= 3.2f;
+    }
+
+    static List<HomeTile> homeTiles(float cw) {
+        float gap = 10f;
+        float size = Math.min(56f, (cw * 0.9f - 3 * gap) / 4f);
+        float total = 4 * size + 3 * gap;
+        float x = (cw - total) / 2f;
+        float y = 58f;
+        String[] labels = {"YouTube", "Videos", "Images", "Settings"};
+        Tile[] tiles = Tile.values();
+        List<HomeTile> list = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            list.add(new HomeTile(tiles[i], labels[i], x + i * (size + gap), y, size, size + 14f));
+        }
+        return list;
+    }
+
+    private static Tile homeHit(double cx, double cy, ScreenGroups.Rect r) {
+        for (HomeTile t : homeTiles(canvasWidth(r))) {
+            if (cx >= t.x() && cx <= t.x() + t.w() && cy >= t.y() && cy <= t.y() + t.h()) return t.tile();
+        }
+        return null;
+    }
+
+    /** Where the player (or the remote) is pointing on the home screen, in canvas units, or null. */
+    static double[] aimedCanvas(Level level, BlockPos self, Direction f, ScreenGroups.Rect rect) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return null;
+        HitResult hr = RemotePointer.holding(mc.player) ? RemotePointer.current() : mc.hitResult;
+        if (!(hr instanceof BlockHitResult bhr) || hr.getType() != HitResult.Type.BLOCK) return null;
+        BlockState s = level.getBlockState(bhr.getBlockPos());
+        if (!s.hasProperty(ScreenBlock.FACING) || s.getValue(ScreenBlock.FACING) != f || bhr.getDirection() != f) return null;
+        ScreenGroups.Rect r2 = ScreenGroups.rectFor(level, bhr.getBlockPos(), f);
+        if (r2.uMin != rect.uMin || r2.uMax != rect.uMax || r2.vMin != rect.vMin || r2.vMax != rect.vMax) return null;
+        if (ScreenGeometry.coord(bhr.getBlockPos(), f) != ScreenGeometry.coord(self, f)) return null;
+        return canvasPoint(bhr.getBlockPos(), f, bhr.getLocation(), r2);
+    }
+
 
     // ---- geometry: where on the canvas did the player point? ----
 
@@ -130,9 +177,19 @@ final class ScreenUi {
             }
             ClientAccess.claimIfFree(level, pos, r);
             ClientAccess.setTarget(pos, r);
-            float aspect = r.width() / (float) r.height();
-            boolean suitable = r.powered && r.width() >= 3 && r.height() >= 2 && aspect >= 1.2f && aspect <= 3.2f;
+            boolean suitable = suitable(r);
             close();
+            if (suitable && ScreenContent.mode() == ScreenContent.Mode.IDLE) {
+                // smart-TV home screen: click an app tile
+                if (hit.getDirection() != f) return;
+                double[] c = canvasPoint(pos, f, hit.getLocation(), r);
+                Tile tile = homeHit(c[0], c[1], r);
+                if (tile != null) {
+                    ScreenEffects.click(1.2f);
+                    ClientGui.openScreenControls(tile.name());
+                }
+                return;
+            }
             if (!suitable) {
                 ClientGui.openScreenControls();
                 return;
@@ -238,10 +295,6 @@ final class ScreenUi {
                 ClientAccess.toast("Stopped");
             }
             case LOOP -> ScreenGui.lastLoop = !ScreenGui.lastLoop;
-            case QUALITY -> {
-                int i = (ScreenGui.qualityIndex() + 1) % ScreenGui.QUALITIES.length;
-                ClientPlayback.setResolution(ScreenGui.QUALITIES[i][0], ScreenGui.QUALITIES[i][1]);
-            }
             case FIT -> ScreenContent.setFill(!ScreenContent.fill());
             case VOL_DOWN -> ScreenContent.setVolume(Math.round(ScreenContent.volume() * 10) / 10f - 0.1f);
             case VOL_UP -> ScreenContent.setVolume(Math.round(ScreenContent.volume() * 10) / 10f + 0.1f);

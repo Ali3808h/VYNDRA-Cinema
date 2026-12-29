@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '0.8.0-c6-ui'
+version = '1.0.0-c8-builder'
 
 base {
     archivesName = 'vyndra_player'

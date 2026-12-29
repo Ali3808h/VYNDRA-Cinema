@@ -19,7 +19,8 @@ import java.util.Map;
 
 /** Sounds, particles and the old-TV "collapse to a line" animation when a screen switches on/off or breaks. */
 public final class ScreenEffects {
-    private static final long OFF_MS = 450, ON_MS = 400;
+    private static final long OFF_MS = 450;
+    static final long ON_MS = 400;
     /** key -> {isOn (1/0), time of the last change (0 = no animation)} */
     private static final Map<String, long[]> STATE = new HashMap<>();
 
@@ -58,6 +59,13 @@ public final class ScreenEffects {
                 level.addParticle(ParticleTypes.SMOKE, x, y, z, 0, 0.02, 0);
             }
         }
+    }
+
+    /** Milliseconds since this screen was switched on (a big number when it has been on for a long time or never changed). */
+    static long onSince(String key) {
+        long[] s = STATE.get(key);
+        if (s == null || s[0] != 1 || s[1] == 0) return Long.MAX_VALUE / 4;
+        return System.currentTimeMillis() - s[1];
     }
 
     /** {width, height} multipliers (0..1) of the picture while the on/off animation runs, or null when there is none. */

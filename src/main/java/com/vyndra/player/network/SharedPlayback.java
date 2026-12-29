@@ -82,6 +82,7 @@ public final class SharedPlayback {
                 player.sendSystemMessage(Component.literal("[VYNDRA] Slow down, wait a few seconds."));
                 return true;
             }
+            if (lastRequest.size() > 256) lastRequest.clear(); // never grows without limit
             lastRequest.put(player.getUUID(), now);
         }
         return false;

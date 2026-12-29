@@ -63,6 +63,16 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
             if (!ScreenUi.isOpen() && RemotePointer.isAt(be.getBlockPos()) && ClientAccess.canControl(be)) {
                 RemotePointer.drawDot(be, facing, poseStack, buffers);
             }
+            if (anim == null && ScreenUi.suitable(rect) && ScreenUiRenderer.isTopLeft(be, facing, rect)) {
+                long since = ScreenEffects.onSince(key);
+                long age = since - ScreenEffects.ON_MS;
+                if (age >= 0 && age < HomeRenderer.LOGO_MS) {
+                    HomeRenderer.boot(be, facing, rect, poseStack, buffers, age);
+                } else if (!ScreenUi.isOpen() && ScreenContent.mode() == ScreenContent.Mode.IDLE) {
+                    double[] aim = ScreenUi.aimedCanvas(level, be.getBlockPos(), facing, rect);
+                    HomeRenderer.home(be, facing, rect, poseStack, buffers, aim == null ? -1 : aim[0], aim == null ? -1 : aim[1]);
+                }
+            }
         }
         net.minecraft.resources.ResourceLocation picture = ScreenContent.current();
         if (picture == null) return;

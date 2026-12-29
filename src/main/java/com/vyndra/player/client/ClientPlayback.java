@@ -289,8 +289,8 @@ public final class ClientPlayback {
         final boolean fromServer;
         final double startAt;
         volatile long iterationFrames;
-        double baseOffset;
-        AudioPlayer audio;
+        volatile double baseOffset;
+        volatile AudioPlayer audio;
 
         Session(String source, boolean loop, boolean fromServer, double startAt) {
             this.image = isImage(source);
@@ -343,10 +343,21 @@ public final class ClientPlayback {
                 String lowerResolved = resolved.toLowerCase(Locale.ROOT);
                 String streamUrl = null;
                 Path streamTarget = null;
-                if (lowerResolved.startsWith("http://") || lowerResolved.startsWith("https://")) {
+                if (YouTubeResolver.isYouTube(resolved)) {
+                    // YouTube page link: ask for the direct file once, keep a cached copy under the page link
+                    Path cachedYoutube = cacheTarget(resolved);
+                    if (isUsableCache(cachedYoutube)) {
+                        resolved = cachedYoutube.toString();
+                    } else {
+                        chat("[VYNDRA] Opening the YouTube link (experimental)...");
+                        String direct = YouTubeResolver.resolve(resolved);
+                        if (stopped) return;
+                        resolved = download(direct, cachedYoutube);
+                    }
+                } else if (lowerResolved.startsWith("http://") || lowerResolved.startsWith("https://")) {
                     // Java handles the network (works with https even if the launcher's FFmpeg has no network support)
                     Path cached = cacheTarget(resolved);
-                    if (Files.isRegularFile(cached) && Files.size(cached) > 0) {
+                    if (isUsableCache(cached)) {
                         resolved = cached.toString();
                     } else if (image || ScreenContent.sound()) {
                         // pictures are small, and sound needs a real file: download first (cached for next time)
@@ -375,7 +386,13 @@ public final class ClientPlayback {
                     java.net.HttpURLConnection connection = streaming ? openConnection(streamUrl) : null;
                     ProcessBuilder builder = new ProcessBuilder(command);
                     prepareEnvironment(builder.environment(), ffmpeg[1]);
-                    Process p = builder.start();
+                    Process p;
+                    try {
+                        p = builder.start();
+                    } catch (IOException cannotStart) {
+                        if (connection != null) connection.disconnect();
+                        throw cannotStart;
+                    }
                     process = p;
                     if (stopped) {
                         p.destroyForcibly();
@@ -508,7 +525,13 @@ public final class ClientPlayback {
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(30000);
                 connection.setRequestProperty("User-Agent", "Mozilla/5.0 VYNDRA-Cinema");
-                int code = connection.getResponseCode();
+                int code;
+                try {
+                    code = connection.getResponseCode();
+                } catch (IOException failed) {
+                    connection.disconnect();
+                    throw failed;
+                }
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String location = connection.getHeaderField("Location");
                     connection.disconnect();
@@ -524,6 +547,12 @@ public final class ClientPlayback {
                 if (code / 100 != 2) {
                     connection.disconnect();
                     throw new IllegalArgumentException("Download failed: HTTP " + code);
+                }
+                String type = connection.getContentType();
+                if (type != null && type.toLowerCase(Locale.ROOT).startsWith("text/")) {
+                    connection.disconnect();
+                    throw new IllegalArgumentException("This link is a web page, not a video file. Use a direct link to an "
+                            + "mp4/webm file (or a YouTube link), or put the video in vyndra_video/videos.");
                 }
                 long size = connection.getContentLengthLong();
                 if (size > ClientConfig.maxDownloadBytes()) {
@@ -580,8 +609,32 @@ public final class ClientPlayback {
 
         /** Downloads a link into vyndra_video/cache (reused next time) and returns the local file path. */
         private String download(String url) throws Exception {
-            Path target = cacheTarget(url);
-            if (Files.isRegularFile(target) && Files.size(target) > 0) return target.toString();
+            return download(url, cacheTarget(url));
+        }
+
+        /** A cached copy counts only if it is not empty and is not a web page that an older version saved by mistake. */
+        private static boolean isUsableCache(Path file) {
+            try {
+                if (!Files.isRegularFile(file) || Files.size(file) == 0) return false;
+                byte[] head = new byte[64];
+                int n;
+                try (InputStream in = Files.newInputStream(file)) {
+                    n = in.read(head);
+                }
+                String start = new String(head, 0, Math.max(0, n), StandardCharsets.ISO_8859_1).trim().toLowerCase(Locale.ROOT);
+                if (start.startsWith("<!doctype") || start.startsWith("<html") || start.startsWith("<?xml")) {
+                    Files.deleteIfExists(file);
+                    return false;
+                }
+                return true;
+            } catch (IOException unreadable) {
+                return false;
+            }
+        }
+
+        /** Downloads a link into the given cache file (reused next time) and returns the local file path. */
+        private String download(String url, Path target) throws Exception {
+            if (isUsableCache(target)) return target.toString();
             chat("[VYNDRA] Downloading video...");
             java.net.HttpURLConnection connection = openConnection(url);
             Path dir = target.getParent();

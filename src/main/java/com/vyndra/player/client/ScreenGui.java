@@ -20,13 +20,12 @@ import java.util.stream.Stream;
 
 /** Menu of a VYNDRA Screen: Videos / Images / Settings tabs. Fits any GUI size; Settings scrolls (wheel or the arrows). */
 public class ScreenGui extends Screen {
-    private enum Tab { VIDEOS, IMAGES, SETTINGS }
+    private enum Tab { YOUTUBE, VIDEOS, IMAGES, SETTINGS }
 
     private static final String[] VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".gif"};
     private static final String[] IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"};
-    static final int[][] QUALITIES = {{640, 360}, {854, 480}, {1280, 720}, {1920, 1080}};
 
-    private static final int ACCENT = 0xFF4C6BE8, BG = 0xF2101119, BAR = 0xFF1B1E36, LINE = 0xFF3B4170;
+    private static final int ACCENT = 0xFF4C6BE8, BG = 0xA0101119, BAR = 0xB01B1E36, LINE = 0xCC3B4170;
     private static final int ROW = 24;
 
     private static Tab tab = Tab.VIDEOS;
@@ -36,6 +35,9 @@ public class ScreenGui extends Screen {
     private static int page = 0;
     private static int scroll = 0;
     private static String nameText = null;
+    private static int newW = 1, newH = 1;
+    private static boolean removeArmed;
+    private int previewY = -1, countY = -1;
 
     private EditBox sourceBox;
     private EditBox nameBox;
@@ -46,10 +48,32 @@ public class ScreenGui extends Screen {
     private final List<int[]> notePos = new ArrayList<>();
     private final List<String> noteText = new ArrayList<>();
 
+    private final long openedAt = System.currentTimeMillis();
+
     public ScreenGui() {
         super(Component.literal("VYNDRA Screen"));
         scroll = 0;
         nameText = null;
+        removeArmed = false;
+        newW = Math.max(1, ClientAccess.tuMax - ClientAccess.tuMin + 1);
+        newH = Math.max(1, ClientAccess.tvMax - ClientAccess.tvMin + 1);
+    }
+
+    /** Called by the smart-TV home screen: which app tab to show first. */
+    static void selectTab(String name) {
+        try {
+            tab = Tab.valueOf(name);
+        } catch (IllegalArgumentException unknown) {
+            tab = Tab.VIDEOS;
+        }
+        page = 0;
+        scroll = 0;
+    }
+
+    /** Glass look: the world (and the video on the screen) stays visible behind the menu. */
+    @Override
+    public void renderBackground(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        // intentionally empty: no dark / blurred background
     }
 
     @Override
@@ -68,7 +92,7 @@ public class ScreenGui extends Screen {
 
         @Override
         public void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-            int fill = selected ? ACCENT : !active ? 0xFF181A28 : isHoveredOrFocused() ? 0xFF3F57B5 : 0xFF2A2E4A;
+            int fill = selected ? 0xE04C6BE8 : !active ? 0x70181A28 : isHoveredOrFocused() ? 0xE03F57B5 : 0xA02A2E4A;
             g.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), selected ? 0xFF8FA3FF : LINE);
             g.fill(getX() + 1, getY() + 1, getX() + getWidth() - 1, getY() + getHeight() - 1, fill);
             Font font = Minecraft.getInstance().font;
@@ -103,16 +127,19 @@ public class ScreenGui extends Screen {
         noteText.clear();
         labelY = -1;
         chanLabelY = -1;
+        previewY = -1;
+        countY = -1;
 
         flat("X", b -> onClose(), panelX + panelW - 22, panelY + 3, 18, 13);
 
         tabsY = panelY + 22;
         boolean settings = tab == Tab.SETTINGS;
         int arrows = settings ? 48 : 0;
-        int tabW = (w - arrows - 8) / 3;
-        addTab("Videos", Tab.VIDEOS, x, tabsY, tabW);
-        addTab("Images", Tab.IMAGES, x + tabW + 4, tabsY, tabW);
-        addTab("Settings", Tab.SETTINGS, x + 2 * (tabW + 4), tabsY, tabW);
+        int tabW = (w - arrows - 12) / 4;
+        addTab("YouTube", Tab.YOUTUBE, x, tabsY, tabW);
+        addTab("Videos", Tab.VIDEOS, x + tabW + 4, tabsY, tabW);
+        addTab("Images", Tab.IMAGES, x + 2 * (tabW + 4), tabsY, tabW);
+        addTab("Settings", Tab.SETTINGS, x + 3 * (tabW + 4), tabsY, tabW);
 
         viewTop = tabsY + 26;
         viewBottom = panelY + panelH - 6;
@@ -134,14 +161,15 @@ public class ScreenGui extends Screen {
     // ---- Videos / Images ----
 
     private void buildBrowser(int x, int y, int w) {
-        files = scanFiles(tab);
-        pageSize = Math.max(1, Math.min(6, (viewBottom - viewTop - 116) / 20));
-        int pages = Math.max(1, (files.size() + pageSize - 1) / pageSize);
+        boolean youtube = tab == Tab.YOUTUBE;
+        files = youtube ? new ArrayList<>() : scanFiles(tab);
+        pageSize = youtube ? 0 : Math.max(1, Math.min(6, (viewBottom - viewTop - 116) / 20));
+        int pages = Math.max(1, (files.size() + Math.max(1, pageSize) - 1) / Math.max(1, pageSize));
         if (page >= pages) page = pages - 1;
 
         sourceBox = new EditBox(this.font, x, y, w, 20, Component.literal("Link or file"));
         sourceBox.setMaxLength(1024);
-        sourceBox.setHint(Component.literal(tab == Tab.IMAGES ? "Image link or file name" : "Video link or file name"));
+        sourceBox.setHint(Component.literal(youtube ? "Paste a YouTube link" : tab == Tab.IMAGES ? "Image link or file name" : "Video link or file name"));
         sourceBox.setValue(lastSource);
         sourceBox.setResponder(value -> lastSource = value);
         addRenderableWidget(sourceBox);
@@ -163,6 +191,14 @@ public class ScreenGui extends Screen {
         labelY = y;
         y += 14;
 
+        if (youtube) {
+            notePos.add(new int[] {x, y, w, 1});
+            noteText.add("Experimental: works while YouTube allows it.");
+            y += 13;
+            notePos.add(new int[] {x, y, w, 1});
+            noteText.add("If it fails, use a direct .mp4 link or a file.");
+            y += 22;
+        }
         String prefix = tab == Tab.IMAGES ? "images/" : "";
         int start = page * pageSize;
         for (int i = 0; i < pageSize; i++) {
@@ -177,6 +213,7 @@ public class ScreenGui extends Screen {
         y += pageSize * 20 + 2;
 
         int navW = 34;
+        if (!youtube) {
         FlatButton prev = flat("<", b -> {
             page = Math.max(0, page - 1);
             rebuildWidgets();
@@ -189,6 +226,7 @@ public class ScreenGui extends Screen {
         next.active = page + 1 < pages;
         flat("Page " + (page + 1) + "/" + pages + "   Refresh", b -> rebuildWidgets(), x + navW + 4, y, w - 2 * navW - 8, 18);
         y += 22;
+        }
 
         // channels: Shift + 1..9 with the remote plays them
         chanLabelY = y;
@@ -245,12 +283,6 @@ public class ScreenGui extends Screen {
         y = info(x, y, w, "Status: " + state + (ClientPlayback.isPaused() ? " (paused)" : ""));
 
         y = section(x, y, w, "Picture");
-        if (vis(y, 20)) flat(qualityLabel(), b -> {
-            int i = (qualityIndex() + 1) % QUALITIES.length;
-            ClientPlayback.setResolution(QUALITIES[i][0], QUALITIES[i][1]);
-            b.setMessage(Component.literal(qualityLabel()));
-        }, x, y, w, 20);
-        y += ROW;
         if (vis(y, 20)) flat(fillLabel(), b -> {
             ScreenContent.setFill(!ScreenContent.fill());
             b.setMessage(Component.literal(fillLabel()));
@@ -310,6 +342,7 @@ public class ScreenGui extends Screen {
             flat("Rename", b -> renamePressed(), x + w - 66, y, 66, 18);
         }
         y += 22;
+        y = buildSizeSection(x, y, w, be);
 
         maxScroll = Math.max(0, (y + scroll) - viewBottom);
         if (scroll > maxScroll) {
@@ -323,6 +356,131 @@ public class ScreenGui extends Screen {
         down.active = scroll < maxScroll;
     }
 
+    // ---- Size: resize / remove a whole screen, with a 2D preview ----
+
+    private boolean mayModify(com.vyndra.player.block.ScreenBlockEntity be) {
+        Minecraft mc = Minecraft.getInstance();
+        if (be == null || mc.player == null) return false;
+        return be.owner() == null || be.owner().equals(mc.player.getUUID())
+                || com.vyndra.player.block.ScreenAccess.clientIsOp.getAsBoolean();
+    }
+
+    private EditBox numberBox(int x, int y, int w, int value, java.util.function.IntConsumer setter) {
+        EditBox box = new EditBox(this.font, x, y, w, 18, Component.literal("number"));
+        box.setMaxLength(2);
+        box.setFilter(text -> text.matches("\\d{0,2}"));
+        box.setValue(String.valueOf(value));
+        box.setResponder(text -> {
+            try {
+                setter.accept(text.isEmpty() ? 0 : Integer.parseInt(text));
+            } catch (NumberFormatException ignored) {
+                setter.accept(0);
+            }
+        });
+        addRenderableWidget(box);
+        return box;
+    }
+
+    private int buildSizeSection(int x, int y, int w, com.vyndra.player.block.ScreenBlockEntity be) {
+        int curW = ClientAccess.tuMax - ClientAccess.tuMin + 1;
+        int curH = ClientAccess.tvMax - ClientAccess.tvMin + 1;
+        boolean haveRect = be != null && ClientAccess.targetPos != null && curW > 0 && curH > 0;
+        boolean mine = mayModify(be);
+        y = section(x, y, w, "Size");
+        if (!haveRect) return info(x, y, w, "Open this menu from a screen to resize it.");
+        y = info(x, y, w, "Now: " + curW + " x " + curH + "  (the top-left corner stays)");
+        if (vis(y, 18)) {
+            numberBox(x, y, 40, newW, v -> newW = v);
+            notePos.add(new int[] {x + 46, y + 4, 10, 1});
+            noteText.add("x");
+            numberBox(x + 58, y, 40, newH, v -> newH = v);
+            FlatButton apply = flat("Apply", b -> applyResize(curW, curH), x + w - 72, y, 72, 18);
+            apply.active = mine;
+        }
+        y += 22;
+        previewY = y;
+        y += 66;
+        countY = y;
+        y += 15;
+        if (vis(y, 20)) {
+            FlatButton remove = flat(removeArmed ? "CONFIRM: remove the whole screen" : "Remove whole screen",
+                    b -> removePressed(), x, y, w, 20);
+            remove.active = mine;
+        }
+        return y + ROW;
+    }
+
+    private void applyResize(int curW, int curH) {
+        int max = com.vyndra.player.block.ScreenBuilder.MAX_SIDE;
+        if (newW < 1 || newH < 1 || newW > max || newH > max || newW * newH > com.vyndra.player.block.ScreenBuilder.MAX_CELLS) {
+            ClientAccess.toast("Size must be 1 to " + max + " (at most " + com.vyndra.player.block.ScreenBuilder.MAX_CELLS + " panels).");
+            return;
+        }
+        if (newW == curW && newH == curH) {
+            ClientAccess.toast("That is already the size.");
+            return;
+        }
+        sendBuild(com.vyndra.player.block.ScreenBuilder.OP_RESIZE, newW, newH);
+        onClose();
+    }
+
+    private void removePressed() {
+        if (!removeArmed) {
+            removeArmed = true;
+            rebuildWidgets();
+            return;
+        }
+        sendBuild(com.vyndra.player.block.ScreenBuilder.OP_REMOVE, 0, 0);
+        onClose();
+    }
+
+    private static void sendBuild(int op, int w, int h) {
+        if (ClientAccess.targetPos == null) return;
+        net.neoforged.neoforge.network.PacketDistributor.sendToServer(new com.vyndra.player.network.ScreenBuildPayload(
+                op, ClientAccess.targetPos, ClientAccess.targetPos, 0,
+                ClientAccess.tuMin, ClientAccess.tuMax, ClientAccess.tvMin, ClientAccess.tvMax, w, h));
+    }
+
+    /** The 2D preview: green = stays, red = will be removed (the screen comes back to you), blue = new panel. */
+    private void drawSizePreview(GuiGraphics g) {
+        if (previewY < 0) return;
+        int curW = ClientAccess.tuMax - ClientAccess.tuMin + 1;
+        int curH = ClientAccess.tvMax - ClientAccess.tvMin + 1;
+        int x = panelX + 8, w = panelW - 16;
+        int maxW = Math.max(curW, Math.max(1, newW)), maxH = Math.max(curH, Math.max(1, newH));
+        int areaH = 62;
+        int cell = Math.max(1, Math.min(w / maxW, areaH / maxH));
+        cell = Math.min(cell, 10);
+        int ox = x + (w - maxW * cell) / 2;
+        g.enableScissor(panelX + 2, viewTop, panelX + panelW - 2, viewBottom);
+        g.fill(x, previewY, x + w, previewY + areaH + 2, 0x60000000);
+        int keep = 0, remove = 0, add = 0;
+        for (int i = 0; i < maxW; i++) {
+            for (int j = 0; j < maxH; j++) {
+                boolean old = i < curW && j < curH;
+                boolean fresh = i < Math.max(0, newW) && j < Math.max(0, newH);
+                int color;
+                if (old && fresh) { color = 0xFF3FBF5F; keep++; }
+                else if (old) { color = 0xFFE04848; remove++; }
+                else if (fresh) { color = 0xFF4C8BFF; add++; }
+                else continue;
+                int px = ox + i * cell, py = previewY + 1 + j * cell;
+                g.fill(px, py, px + cell, py + cell, color);
+                if (cell >= 4) g.fill(px, py, px + cell, py + 1, 0x40000000);
+            }
+        }
+        Minecraft mc = Minecraft.getInstance();
+        boolean creative = mc.player != null && mc.player.getAbilities().instabuild;
+        int have = mc.player == null ? 0 : com.vyndra.player.block.ScreenBuilder.countItems(mc.player);
+        boolean enough = creative || have + remove >= add;
+        String text = "Keep " + keep + "   Remove " + remove + (creative ? "" : " (+" + remove + " back)")
+                + "   Add " + add + (creative ? "" : " (have " + have + ")");
+        if (countY >= viewTop && countY + 10 <= viewBottom) {
+            g.drawString(this.font, shorten(text, w), x, countY + 2, enough ? 0xFFAAB0C8 : 0xFFFF7777);
+        }
+        g.disableScissor();
+    }
+
     private void scrollBy(int delta) {
         int next = Math.max(0, Math.min(maxScroll, scroll + delta));
         if (next != scroll) {
@@ -333,7 +491,7 @@ public class ScreenGui extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (tab == Tab.SETTINGS && maxScroll > 0) {
+        if (tab == Tab.SETTINGS && maxScroll > 0 && scrollY != 0.0) {
             scrollBy(scrollY > 0 ? -ROW : ROW);
             return true;
         }
@@ -433,16 +591,6 @@ public class ScreenGui extends Screen {
         return lastLoop ? "Loop: ON" : "Loop: OFF";
     }
 
-    static int qualityIndex() {
-        int best = 1;
-        for (int i = 0; i < QUALITIES.length; i++) if (QUALITIES[i][1] == ClientPlayback.height()) best = i;
-        return best;
-    }
-
-    private static String qualityLabel() {
-        return "Quality: " + QUALITIES[qualityIndex()][1] + "p (next Play)";
-    }
-
     private static String fillLabel() {
         return ScreenContent.fill() ? "Picture: fill whole screen" : "Picture: keep aspect ratio";
     }
@@ -463,6 +611,15 @@ public class ScreenGui extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        float t = Math.min(1f, (System.currentTimeMillis() - openedAt) / 220f);
+        float eased = 1f - (1f - t) * (1f - t) * (1f - t);
+        graphics.pose().pushPose();
+        graphics.pose().translate(0f, (1f - eased) * 14f, 0f);
+        renderPanel(graphics, mouseX, mouseY, partialTick);
+        graphics.pose().popPose();
+    }
+
+    private void renderPanel(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         graphics.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1, LINE);
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, BG);
         graphics.fill(panelX, panelY, panelX + panelW, panelY + 19, BAR);
@@ -484,6 +641,7 @@ public class ScreenGui extends Screen {
                 graphics.drawString(this.font, shorten(text, p[2]), p[0], p[1] + 1, 0xFFAAB0C8);
             }
         }
+        if (tab == Tab.SETTINGS) drawSizePreview(graphics);
         if (tab != Tab.SETTINGS) {
             String state = switch (ScreenContent.mode()) {
                 case VIDEO -> "Playing";
@@ -491,7 +649,7 @@ public class ScreenGui extends Screen {
                 case IDLE -> "Stopped";
             };
             String current = ClientPlayback.currentSource();
-            String label = (tab == Tab.IMAGES ? "Images" : "Videos") + " (" + files.size() + ") - " + state
+            String label = (tab == Tab.YOUTUBE ? "YouTube" : tab == Tab.IMAGES ? "Images (" + files.size() + ")" : "Videos (" + files.size() + ")") + " - " + state
                     + (current.isEmpty() ? "" : ": " + current);
             if (labelY >= 0) graphics.drawString(this.font, shorten(label, panelW - 16), x, labelY + 3, 0xFF77DD77);
             if (chanLabelY >= 0) {

@@ -200,3 +200,14 @@ Sound now comes from the nearest powered screen you can hear: it gets quieter wi
 - Settings menu: flat design, fits any GUI size, scrolls with the mouse wheel or the arrow buttons; Videos/Images list adapts to the available height; the screen name/owner is in the title.
 - Remote model is smaller and moved up in the hand.
 - Merged six small safety fixes from an AI code review (connection/stream cleanup, volatile fields, null guards).
+
+### 0.9.0 — smart TV
+- Switching a screen on plays the VYNDRA boot logo, then shows a home screen with app tiles: YouTube, Videos, Images, Settings (click with the remote or aim + attack).
+- The menu is now glass (the video stays visible behind it) and slides in. The Quality option was removed (it did not do anything real).
+- YouTube links (experimental): resolved to a small mp4 with sound; web pages saved by mistake as videos are detected and re-downloaded.
+- The crosshair is hidden while the remote is aimed at a screen (the red dot is the pointer).
+
+### 1.0.0 — screen builder
+- Build a whole screen with two corners: hold screens, Shift + right-click = first corner, aim at the opposite corner (green preview = ok, red = cannot: not enough screens, something in the way, or too big), right-click = build, attack = cancel. Survival pays one screen per new panel, creative is free. Limit: 32 x 32 and 600 panels.
+- Settings > Size: type a new width and height, a 2D preview shows what stays (green), what is removed (red) and what is added (blue); Apply resizes (the top-left corner stays). "Remove whole screen" gives all the panels back.
+- Small fixes from an AI review: volatile fields, connection cleanup, held attack key does not repeat, scroll fix.

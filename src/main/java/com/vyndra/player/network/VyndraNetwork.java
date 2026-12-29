@@ -36,6 +36,10 @@ public final class VyndraNetwork {
                 (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer sp) SharedPlayback.requestStop(sp);
                 }));
+        registrar.playToServer(ScreenBuildPayload.TYPE, ScreenBuildPayload.STREAM_CODEC,
+                (payload, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof ServerPlayer sp) com.vyndra.player.block.ScreenBuilder.handle(sp, payload);
+                }));
         registrar.playToServer(ScreenActionPayload.TYPE, ScreenActionPayload.STREAM_CODEC,
                 (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof ServerPlayer sp) com.vyndra.player.block.ScreenAccess.handleAction(sp, payload);
