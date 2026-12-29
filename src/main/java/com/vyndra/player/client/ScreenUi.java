@@ -155,7 +155,7 @@ final class ScreenUi {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {
             mc.player.displayClientMessage(net.minecraft.network.chat.Component.literal(
-                    "[VYNDRA] Sneak + tap the attack button on the screen to open its settings (or use the Remote)."), true);
+                    "[VYNDRA] Sneak + attack on the screen opens its menu (or right-click with the Remote). Then just click the buttons."), true);
         }
     }
 
@@ -181,6 +181,25 @@ final class ScreenUi {
             use(level, pos, state, bhr, true);
         }
         return true;
+    }
+
+    /**
+     * The attack key was pressed while aiming at a screen (called before the game turns it into a block break).
+     * Returns true when the press was used (button pressed / menu opened) and must not break anything.
+     */
+    static boolean attackKey(Level level, BlockPos pos, BlockState state, BlockHitResult hit, boolean sneaking) {
+        com.vyndra.player.block.ScreenBlockEntity owned = ClientAccess.entity(level, pos);
+        if (owned != null && !ClientAccess.canControl(owned)) {
+            ClientAccess.denied(owned);
+            return true;
+        }
+        Direction f = state.getValue(ScreenBlock.FACING);
+        ScreenGroups.Rect r = ScreenGroups.rectFor(level, pos, f);
+        if (matches(f, pos, r) || sneaking) {
+            use(level, pos, state, hit, true);
+            return true;
+        }
+        return false;
     }
 
     private static void openOn(Direction f, BlockPos pos, ScreenGroups.Rect r) {
@@ -210,11 +229,13 @@ final class ScreenUi {
     }
 
     private static void handle(Action action) {
+        if (action != Action.NONE) ScreenEffects.click(1.0f);
         switch (action) {
             case CONTINUE -> close();
             case STOP -> {
                 pausedByUi = false;
                 ClientPlayback.stop();
+                ClientAccess.toast("Stopped");
             }
             case LOOP -> ScreenGui.lastLoop = !ScreenGui.lastLoop;
             case QUALITY -> {

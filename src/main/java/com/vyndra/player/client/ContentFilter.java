@@ -41,7 +41,8 @@ public final class ContentFilter {
             + "\u0633\u0643\u0633,\u0627\u0628\u0627\u062d\u064a,\u0625\u0628\u0627\u062d\u064a,\u0627\u0628\u0627\u062d\u064a\u0629,"
             + "\u0625\u0628\u0627\u062d\u064a\u0629,\u0646\u064a\u0643,\u0639\u0627\u0631\u064a\u0629,\u0639\u0627\u0631\u064a,\u0634\u0631\u0645\u0648\u0637\u0629";
 
-    private static boolean loaded;
+    private static final java.util.regex.Pattern NON_ALNUM = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
+    private static volatile boolean loaded;
     private static boolean enabled = true;
     private static boolean scanPictures = true;
     private static boolean strictServer = false;
@@ -208,7 +209,7 @@ public final class ContentFilter {
         for (String s : substrings) {
             if (lower.contains(s)) return "the link or file name contains a blocked word";
         }
-        for (String token : lower.split("[^\\p{L}\\p{N}]+")) {
+        for (String token : NON_ALNUM.split(lower)) {
             if (!token.isEmpty() && tokens.contains(token)) return "the link or file name contains a blocked word";
         }
         return null;
@@ -221,6 +222,7 @@ public final class ContentFilter {
 
     /** Skin-tone ratio scan of an RGBA frame. Heuristic: can miss things and can raise false alarms. */
     public static boolean looksExplicit(byte[] rgba, int w, int h) {
+        if (rgba == null || w <= 0 || h <= 0 || rgba.length < (long) w * h * 4L) return false;
         load();
         int step = 3;
         long total = 0;

@@ -86,8 +86,13 @@ final class AudioPlayer {
             buffers = new int[BUFFERS];
             ArrayDeque<Integer> free = new ArrayDeque<>();
             for (int i = 0; i < BUFFERS; i++) {
-                buffers[i] = AL10.alGenBuffers();
-                free.add(buffers[i]);
+                int id = AL10.alGenBuffers();
+                buffers[i] = id;
+                if (id != 0) free.add(id);
+            }
+            if (free.isEmpty()) {
+                LOGGER.warn("VYNDRA audio: OpenAL buffers not available");
+                return;
             }
 
             byte[] chunk = new byte[CHUNK];

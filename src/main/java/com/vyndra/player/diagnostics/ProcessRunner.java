@@ -57,21 +57,39 @@ final class ProcessRunner {
             return new ProcessResult(true, false, process.exitValue(), stdout.text(), stderr.text(), "");
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            if (process != null) process.destroyForcibly();
+            if (process != null) {
+                process.destroyForcibly();
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+            }
+            joinQuietly(stdoutThread, 500);
+            joinQuietly(stderrThread, 500);
             return new ProcessResult(
                 process != null, false, process == null ? -1 : safeExitCode(process),
                 stdout == null ? "" : stdout.text(), stderr == null ? "" : stderr.text(),
                 "Interrupted while waiting for process: " + interrupted
             );
         } catch (IOException | RuntimeException error) {
-            if (process != null) process.destroyForcibly();
+            if (process != null) {
+                process.destroyForcibly();
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+            }
+            joinQuietly(stdoutThread, 500);
+            joinQuietly(stderrThread, 500);
             return new ProcessResult(
                 false, false, -1,
                 stdout == null ? "" : stdout.text(), stderr == null ? "" : stderr.text(),
                 error.getClass().getName() + ": " + error.getMessage()
             );
         } catch (Throwable fatal) {
-            if (process != null) process.destroyForcibly();
+            if (process != null) {
+                process.destroyForcibly();
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+            }
+            joinQuietly(stdoutThread, 500);
+            joinQuietly(stderrThread, 500);
             return new ProcessResult(
                 false, false, -1,
                 stdout == null ? "" : stdout.text(), stderr == null ? "" : stderr.text(),

@@ -25,7 +25,7 @@ import java.util.UUID;
 public final class Trust {
     private static final Map<UUID, Set<UUID>> MAP = new HashMap<>();
     private static Path file;
-    private static MinecraftServer server;
+    private static volatile MinecraftServer server;
 
     private Trust() {}
 

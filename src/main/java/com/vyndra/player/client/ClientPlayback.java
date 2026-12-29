@@ -600,6 +600,7 @@ public final class ClientPlayback {
                 }
             } finally {
                 download = null;
+                connection.disconnect();
             }
             if (stopped) {
                 Files.deleteIfExists(part);
@@ -698,11 +699,13 @@ public final class ClientPlayback {
         return path.toString();
     }
 
+    private static final String[] IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"};
+
     private static boolean isImage(String source) {
         String lower = source.toLowerCase(Locale.ROOT);
         int cut = lower.indexOf('?');
         if (cut >= 0) lower = lower.substring(0, cut);
-        for (String ext : new String[] {".png", ".jpg", ".jpeg", ".webp", ".bmp"}) {
+        for (String ext : IMAGE_EXTENSIONS) {
             if (lower.endsWith(ext)) return true;
         }
         return false;

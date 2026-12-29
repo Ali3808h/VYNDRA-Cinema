@@ -97,6 +97,11 @@ public class ScreenBlock extends BaseEntityBlock {
     @Override
     protected ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                               Player player, InteractionHand hand, BlockHitResult hit) {
+        // The remote handles its own click exactly once (no second pass through the block / the item).
+        if (stack.is(ModRegistry.REMOTE.get())) {
+            if (level.isClientSide) com.vyndra.player.client.ClientGui.remoteUse(level);
+            return ItemInteractionResult.sidedSuccess(level.isClientSide);
+        }
         // Holding a block (for example more screens): keep building instead of opening the menu.
         if (stack.getItem() instanceof BlockItem) return ItemInteractionResult.SKIP_DEFAULT_BLOCK_INTERACTION;
         return ItemInteractionResult.PASS_TO_DEFAULT_BLOCK_INTERACTION;

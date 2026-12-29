@@ -49,6 +49,7 @@ public final class ScreenAccess {
     }
 
     public static boolean canControl(Player player, ScreenBlockEntity be) {
+        if (player == null) return false;
         UUID owner = be.owner();
         if (owner == null) return true; // old screen without owner: the first one who uses it claims it
         if (owner.equals(player.getUUID())) return true;
@@ -61,6 +62,10 @@ public final class ScreenAccess {
     public static void onBreak(BlockEvent.BreakEvent event) {
         if (!PROTECT_BREAK || event.getPlayer() == null) return;
         if (!event.getState().is(ModRegistry.SCREEN.get())) return;
+        if (event.getPlayer().isShiftKeyDown()) { // Shift + attack opens the menu, it never breaks the screen
+            event.setCanceled(true);
+            return;
+        }
         if (event.getLevel().getBlockEntity(event.getPos()) instanceof ScreenBlockEntity be
                 && !canControl(event.getPlayer(), be)) {
             event.setCanceled(true);

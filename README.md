@@ -193,3 +193,10 @@ Plain right-click no longer opens anything. Sneak + attack button on a screen op
 
 ### 0.7.1 — 3D sound
 Sound now comes from the nearest powered screen you can hear: it gets quieter with distance (full within 5 blocks, silent at 40) and pans left/right/behind as you turn. 3D sound is mono (OpenAL only positions mono sources); the Settings button "Flat stereo" switches back to normal stereo (applies on the next Play).
+
+### 0.8.0 — menu redesign and click fixes
+- The attack button is now intercepted before it starts breaking: with the on-screen menu open, a normal tap (no Shift) presses the button under the pointer; Shift + attack opens the menu. A sneaking player can never break a screen (server side too).
+- The remote's click is handled once (before, Close closed the menu and the same click re-opened it).
+- Settings menu: flat design, fits any GUI size, scrolls with the mouse wheel or the arrow buttons; Videos/Images list adapts to the available height; the screen name/owner is in the title.
+- Remote model is smaller and moved up in the hand.
+- Merged six small safety fixes from an AI code review (connection/stream cleanup, volatile fields, null guards).
