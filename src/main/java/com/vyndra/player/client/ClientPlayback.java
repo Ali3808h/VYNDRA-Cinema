@@ -262,6 +262,8 @@ public final class ClientPlayback {
         }, "vyndra-video-shutdown"));
     }
 
+    static void forgetFfmpeg() { cachedFfmpeg = null; }
+
     private static void chat(String text) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
@@ -331,11 +333,12 @@ public final class ClientPlayback {
             try {
                 String[] ffmpeg = cachedFfmpeg;
                 if (ffmpeg == null) {
+                    FfmpegInstaller.prepare();
                     ffmpeg = FfmpegDiagnostics.locateWorking();
                     cachedFfmpeg = ffmpeg;
                 }
                 if (ffmpeg == null) {
-                    chat("[VYNDRA] No working FFmpeg found. Run /vyvideo diag for details.");
+                    FfmpegInstaller.announceMissing();
                     failed = true;
                     return;
                 }
@@ -343,16 +346,24 @@ public final class ClientPlayback {
                 String lowerResolved = resolved.toLowerCase(Locale.ROOT);
                 String streamUrl = null;
                 Path streamTarget = null;
+                String soundFile = null; // a separate sound file (YouTube gives picture and sound apart)
                 if (YouTubeResolver.isYouTube(resolved)) {
-                    // YouTube page link: ask for the direct file once, keep a cached copy under the page link
-                    Path cachedYoutube = cacheTarget(resolved);
-                    if (isUsableCache(cachedYoutube)) {
-                        resolved = cachedYoutube.toString();
+                    // YouTube page link: ask for the direct files once, keep cached copies under the page link
+                    String page = resolved;
+                    Path cachedVideo = cacheTarget(page);
+                    Path cachedAudio = cacheTarget(page + "&vyndra=audio");
+                    if (isUsableCache(cachedVideo)) {
+                        resolved = cachedVideo.toString();
+                        if (isUsableCache(cachedAudio)) soundFile = cachedAudio.toString();
                     } else {
                         chat("[VYNDRA] Opening the YouTube link (experimental)...");
-                        String direct = YouTubeResolver.resolve(resolved);
+                        YouTubeResolver.Result found = YouTubeResolver.resolve(page);
                         if (stopped) return;
-                        resolved = download(direct, cachedYoutube);
+                        chat("[VYNDRA] Downloading the YouTube video...");
+                        resolved = download(found.video(), cachedVideo);
+                        if (found.audio() != null && ScreenContent.sound()) {
+                            soundFile = download(found.audio(), cachedAudio);
+                        }
                     }
                 } else if (lowerResolved.startsWith("http://") || lowerResolved.startsWith("https://")) {
                     // Java handles the network (works with https even if the launcher's FFmpeg has no network support)
@@ -400,7 +411,7 @@ public final class ClientPlayback {
                         return;
                     }
                     if (!image && localFile != null && ScreenContent.sound()) {
-                        audio = new AudioPlayer(ffmpeg[0], ffmpeg[1], localFile, seek);
+                        audio = new AudioPlayer(ffmpeg[0], ffmpeg[1], soundFile != null ? soundFile : localFile, seek);
                         audio.start();
                     }
                     if (streaming) {
@@ -513,6 +524,10 @@ public final class ClientPlayback {
         }
 
         private static java.net.HttpURLConnection openConnection(String url) throws Exception {
+            return openConnection(url, null);
+        }
+
+        private static java.net.HttpURLConnection openConnection(String url, String range) throws Exception {
             java.net.HttpURLConnection connection = null;
             String current = url;
             for (int hops = 0; hops < 6; hops++) {
@@ -524,7 +539,8 @@ public final class ClientPlayback {
                 connection.setInstanceFollowRedirects(false); // followed by hand so http -> https works
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(30000);
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0 VYNDRA-Cinema");
+                connection.setRequestProperty("User-Agent", url.contains("googlevideo.com") ? YouTubeResolver.ANDROID_VR_AGENT : "Mozilla/5.0 VYNDRA-Cinema");
+                if (range != null) connection.setRequestProperty("Range", range);
                 int code;
                 try {
                     code = connection.getResponseCode();
@@ -612,6 +628,65 @@ public final class ClientPlayback {
             return download(url, cacheTarget(url));
         }
 
+        /** YouTube's servers only answer reliably to ranged requests: fetch the file in pieces of about 9 MB. */
+        private void downloadInChunks(String url, Path target) throws Exception {
+            Path part = target.resolveSibling(target.getFileName() + ".part");
+            long limit = ClientConfig.maxDownloadBytes();
+            long chunk = 9L * 1024 * 1024;
+            long start = 0;
+            long total = Long.MAX_VALUE;
+            try (java.io.OutputStream out = Files.newOutputStream(part)) {
+                while (start < total && !stopped) {
+                    java.net.HttpURLConnection c = openConnection(url, "bytes=" + start + "-" + (start + chunk - 1));
+                    try {
+                        String contentRange = c.getHeaderField("Content-Range"); // bytes a-b/total
+                        if (contentRange != null && contentRange.contains("/")) {
+                            try {
+                                total = Long.parseLong(contentRange.substring(contentRange.indexOf('/') + 1).trim());
+                            } catch (NumberFormatException ignored) {
+                                total = start; // unknown size: stop after this piece
+                            }
+                        } else {
+                            total = start; // the server ignored the range: this answer is the whole file
+                        }
+                        long read = 0;
+                        try (InputStream body = c.getInputStream()) {
+                            download = body;
+                            byte[] buffer = new byte[65536];
+                            int n;
+                            while (!stopped && (n = body.read(buffer)) > 0) {
+                                out.write(buffer, 0, n);
+                                read += n;
+                                if (start + read > limit) {
+                                    throw new IllegalArgumentException("Video is too big (over " + ClientConfig.maxDownloadMb()
+                                            + " MB). Raise maxDownloadMB in config/vyndra_cinema.properties.");
+                                }
+                            }
+                        } finally {
+                            download = null;
+                        }
+                        if (read == 0) break;
+                        start += read;
+                        if (total == start - read) total = start; // single whole answer
+                    } finally {
+                        c.disconnect();
+                    }
+                }
+            } catch (Throwable error) {
+                Files.deleteIfExists(part);
+                throw error;
+            }
+            if (stopped) {
+                Files.deleteIfExists(part);
+                throw new IllegalArgumentException("stopped");
+            }
+            if (Files.size(part) == 0) {
+                Files.deleteIfExists(part);
+                throw new IllegalArgumentException("Download failed: empty file.");
+            }
+            Files.move(part, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+
         /** A cached copy counts only if it is not empty and is not a web page that an older version saved by mistake. */
         private static boolean isUsableCache(Path file) {
             try {
@@ -635,6 +710,10 @@ public final class ClientPlayback {
         /** Downloads a link into the given cache file (reused next time) and returns the local file path. */
         private String download(String url, Path target) throws Exception {
             if (isUsableCache(target)) return target.toString();
+            if (url.contains("googlevideo.com")) {
+                downloadInChunks(url, target);
+                return target.toString();
+            }
             chat("[VYNDRA] Downloading video...");
             java.net.HttpURLConnection connection = openConnection(url);
             Path dir = target.getParent();

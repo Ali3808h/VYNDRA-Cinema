@@ -240,15 +240,19 @@ public final class ScreenBuilder {
             return;
         }
         if (nw == w && nh == h) return;
-        // the top-left corner stays: the screen shrinks / grows to the right and downwards
+        // anchor (0..3): bit 0 = keep the RIGHT side instead of the left, bit 1 = keep the TOP instead of the bottom
+        int anchor = Math.max(0, Math.min(3, p.facing()));
+        int nuMin = (anchor & 1) == 0 ? p.uMin() : p.uMax() - nw + 1;
+        int nuMax = nuMin + nw - 1;
+        int nvMin = (anchor & 2) == 0 ? p.vMin() : p.vMax() - nh + 1;
+        int nvMax = nvMin + nh - 1;
         List<BlockPos> drop = new ArrayList<>();
         List<BlockPos> add = new ArrayList<>();
-        int vTop = p.vMax();
-        for (int i = 0; i < Math.max(w, nw); i++) {
-            for (int j = 0; j < Math.max(h, nh); j++) {
-                boolean inOld = i < w && j < h;
-                boolean inNew = i < nw && j < nh;
-                BlockPos cell = pos.relative(right, p.uMin() - u0 + i).relative(up, vTop - v0 - j);
+        for (int u = Math.min(p.uMin(), nuMin); u <= Math.max(p.uMax(), nuMax); u++) {
+            for (int v = Math.min(p.vMin(), nvMin); v <= Math.max(p.vMax(), nvMax); v++) {
+                boolean inOld = u >= p.uMin() && u <= p.uMax() && v >= p.vMin() && v <= p.vMax();
+                boolean inNew = u >= nuMin && u <= nuMax && v >= nvMin && v <= nvMax;
+                BlockPos cell = pos.relative(right, u - u0).relative(up, v - v0);
                 if (inOld && !inNew) drop.add(cell);
                 if (!inOld && inNew) {
                     if (!canPlaceAt(level, player, cell, facing)) {

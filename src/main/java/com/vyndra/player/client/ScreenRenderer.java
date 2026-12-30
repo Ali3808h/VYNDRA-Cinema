@@ -22,6 +22,16 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
     /** The front face sits 2/16 from the wall: 0.5 - 0.125 = 0.375 away from the block centre, plus a tiny lift. */
     static final float FRONT_OFFSET = 0.375f - 0.002f;
 
+    /**
+     * Far away the depth buffer cannot tell the picture from the panel behind it (black speckles), so every layer is
+     * lifted further from the panel the farther the camera is. 1 = close up.
+     */
+    static float depthScale = 1f;
+
+    static float frontOffset() {
+        return 0.375f - 0.002f * depthScale;
+    }
+
     public ScreenRenderer(BlockEntityRendererProvider.Context context) {}
 
     @Override
@@ -37,6 +47,9 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         if (be.isRemoved() || !be.getBlockState().is(com.vyndra.player.block.ModRegistry.SCREEN.get())) return;
         com.vyndra.player.block.ScreenRegistry.add(be.getBlockPos());
         RemotePointer.update(level, partialTick);
+        net.minecraft.world.phys.Vec3 camPos = net.minecraft.client.Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        double camDist = camPos.distanceTo(net.minecraft.world.phys.Vec3.atCenterOf(be.getBlockPos()));
+        depthScale = (float) Math.max(1.0, Math.min(40.0, (camDist / 16.0) * (camDist / 16.0)));
         if (be.powerChanged()) ScreenGroups.invalidate();
         Direction facing = be.facing();
         ScreenGroups.Rect rect = ScreenGroups.rectFor(level, be.getBlockPos(), facing);
@@ -60,8 +73,8 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
                 ScreenUi.update(level, rect);
                 if (ScreenUi.isOpen()) ScreenUiRenderer.draw(be, facing, rect, poseStack, buffers);
             }
-            if (!ScreenUi.isOpen() && RemotePointer.isAt(be.getBlockPos()) && ClientAccess.canControl(be)) {
-                RemotePointer.drawDot(be, facing, poseStack, buffers);
+            if (RemotePointer.isAt(be.getBlockPos()) && ClientAccess.canControl(be)) {
+                RemotePointer.drawDot(be, facing, poseStack, buffers); // the remote's red dot is its pointer, also over menus
             }
             if (anim == null && ScreenUi.suitable(rect) && ScreenUiRenderer.isTopLeft(be, facing, rect)) {
                 long since = ScreenEffects.onSince(key);
@@ -128,9 +141,10 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
 
         // centre of the front plane: the panel hugs the opposite wall, so the front face is 0.375 behind the
         // block centre measured along the facing direction (minus a tiny lift to avoid z-fighting)
-        float cx = 0.5f - facing.getStepX() * FRONT_OFFSET;
-        float cy = 0.5f - facing.getStepY() * FRONT_OFFSET;
-        float cz = 0.5f - facing.getStepZ() * FRONT_OFFSET;
+        float front = frontOffset();
+        float cx = 0.5f - facing.getStepX() * front;
+        float cy = 0.5f - facing.getStepY() * front;
+        float cz = 0.5f - facing.getStepZ() * front;
 
         VertexConsumer buffer = buffers.getBuffer(RenderType.text(picture));
         PoseStack.Pose pose = poseStack.last();

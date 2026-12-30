@@ -95,7 +95,7 @@ final class HomeRenderer {
     private static Canvas canvas(Direction facing, com.vyndra.player.block.ScreenGroups.Rect rect) {
         Direction right = com.vyndra.player.block.ScreenGeometry.right(facing);
         Direction up = com.vyndra.player.block.ScreenGeometry.up(facing);
-        float front = ScreenRenderer.FRONT_OFFSET;
+        float front = ScreenRenderer.frontOffset();
         float ox = 0.5f - facing.getStepX() * front - right.getStepX() * 0.5f + up.getStepX() * 0.5f;
         float oy = 0.5f - facing.getStepY() * front - right.getStepY() * 0.5f + up.getStepY() * 0.5f;
         float oz = 0.5f - facing.getStepZ() * front - right.getStepZ() * 0.5f + up.getStepZ() * 0.5f;
@@ -116,7 +116,8 @@ final class HomeRenderer {
                 c.right.getStepX() * c.k, c.right.getStepY() * c.k, c.right.getStepZ() * c.k, 0f,
                 -c.up.getStepX() * c.k, -c.up.getStepY() * c.k, -c.up.getStepZ() * c.k, 0f,
                 c.facing.getStepX() * c.k, c.facing.getStepY() * c.k, c.facing.getStepZ() * c.k, 0f,
-                c.ox + c.facing.getStepX() * 0.003f, c.oy + c.facing.getStepY() * 0.003f, c.oz + c.facing.getStepZ() * 0.003f, 1f);
+                c.ox + c.facing.getStepX() * 0.003f * ScreenRenderer.depthScale, c.oy + c.facing.getStepY() * 0.003f * ScreenRenderer.depthScale,
+                c.oz + c.facing.getStepZ() * 0.003f * ScreenRenderer.depthScale, 1f);
         poseStack.pushPose();
         poseStack.mulPose(m);
         body.run();
@@ -189,10 +190,6 @@ final class HomeRenderer {
                 }
             }
         }
-        if (hoverX >= 0 && hoverY >= 0) {
-            q(vc, pose, c, (float) hoverX - 1.5f, (float) hoverY - 1.5f, 3f, 3f, 0xFFFFFFFF, 0.0035f);
-        }
-
         withText(poseStack, c, () -> {
             Font font = Minecraft.getInstance().font;
             Matrix4f pm = poseStack.last().pose();

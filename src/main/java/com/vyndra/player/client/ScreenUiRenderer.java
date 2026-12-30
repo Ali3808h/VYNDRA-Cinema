@@ -48,7 +48,7 @@ final class ScreenUiRenderer {
         float k = rect.height() / ch; // blocks per canvas unit
 
         // top-left corner of the whole screen, in this block's local coordinates
-        float front = ScreenRenderer.FRONT_OFFSET;
+        float front = ScreenRenderer.frontOffset();
         float ox = 0.5f - facing.getStepX() * front - right.getStepX() * 0.5f + up.getStepX() * 0.5f;
         float oy = 0.5f - facing.getStepY() * front - right.getStepY() * 0.5f + up.getStepY() * 0.5f;
         float oz = 0.5f - facing.getStepZ() * front - right.getStepZ() * 0.5f + up.getStepZ() * 0.5f;
@@ -67,10 +67,6 @@ final class ScreenUiRenderer {
             int color = !clickable ? 0xCC20202A : hover ? 0xE05068C8 : 0xDD34344A;
             quad(vc, pose, ox, oy, oz, right, up, facing, k, b.x(), b.y(), b.w(), b.h(), color, 0.002f);
         }
-        // pointer dot where the player is aiming
-        if (hx >= 0 && hy >= 0) {
-            quad(vc, pose, ox, oy, oz, right, up, facing, k, (float) hx - 1.5f, (float) hy - 1.5f, 3f, 3f, 0xFFFFFFFF, 0.0025f);
-        }
 
         // text: x right, y down (like a sign), z toward the viewer
         Font font = Minecraft.getInstance().font;
@@ -78,7 +74,8 @@ final class ScreenUiRenderer {
                 right.getStepX() * k, right.getStepY() * k, right.getStepZ() * k, 0f,
                 -up.getStepX() * k, -up.getStepY() * k, -up.getStepZ() * k, 0f,
                 facing.getStepX() * k, facing.getStepY() * k, facing.getStepZ() * k, 0f,
-                ox + facing.getStepX() * 0.003f, oy + facing.getStepY() * 0.003f, oz + facing.getStepZ() * 0.003f, 1f);
+                ox + facing.getStepX() * 0.003f * ScreenRenderer.depthScale, oy + facing.getStepY() * 0.003f * ScreenRenderer.depthScale,
+                oz + facing.getStepZ() * 0.003f * ScreenRenderer.depthScale, 1f);
         poseStack.pushPose();
         poseStack.mulPose(m);
         Matrix4f pm = poseStack.last().pose();
@@ -103,6 +100,7 @@ final class ScreenUiRenderer {
                              float x, float y, float w, float h, int argb, float lift) {
         float[][] corners = {{x, y + h}, {x + w, y + h}, {x + w, y}, {x, y}}; // CCW seen from the front
         int a = (argb >>> 24) & 0xFF, r = (argb >>> 16) & 0xFF, g = (argb >>> 8) & 0xFF, b = argb & 0xFF;
+        lift *= ScreenRenderer.depthScale;
         for (float[] c : corners) {
             float vx = ox + right.getStepX() * k * c[0] - up.getStepX() * k * c[1] + n.getStepX() * lift;
             float vy = oy + right.getStepY() * k * c[0] - up.getStepY() * k * c[1] + n.getStepY() * lift;

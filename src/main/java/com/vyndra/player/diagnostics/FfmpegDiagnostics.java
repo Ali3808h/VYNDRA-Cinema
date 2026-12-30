@@ -14,6 +14,10 @@ import java.util.regex.Pattern;
 public final class FfmpegDiagnostics {
     private static final Pattern DECODER_ROW = Pattern.compile("^\\s*[A-Za-z.]{6}\\s+(\\S+)\\b.*$");
 
+    /** Set by the client: ffmpeg path from the config file, and the folder the mod installs FFmpeg into. */
+    public static volatile String configuredPath = "";
+    public static volatile String installDir = "";
+
     private FfmpegDiagnostics() {}
 
     public static DiagnosticReport run() {
@@ -113,8 +117,37 @@ public final class FfmpegDiagnostics {
         addConfigured(result, System.getProperty("vyndra.ffmpeg"), "system property vyndra.ffmpeg");
         addPojavEnv(result, false, "environment POJAV_FFMPEG_PATH");
         addConfigured(result, System.getenv("VYNDRA_FFMPEG"), "environment VYNDRA_FFMPEG");
+        addConfigured(result, configuredPath, "config ffmpegPath");
+        String dir = installDir;
+        if (dir != null && !dir.isBlank()) {
+            addConfigured(result, dir + File.separator + "ffmpeg.exe", "VYNDRA installed ffmpeg");
+            addConfigured(result, dir + File.separator + "ffmpeg", "VYNDRA installed ffmpeg");
+            addConfigured(result, dir + File.separator + "bin" + File.separator + "ffmpeg.exe", "VYNDRA installed ffmpeg");
+            addConfigured(result, dir + File.separator + "bin" + File.separator + "ffmpeg", "VYNDRA installed ffmpeg");
+        }
         result.add(new Candidate("ffmpeg", "PATH fallback", null, true));
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (os.contains("win")) {
+            addConfigured(result, "C:\\ffmpeg\\bin\\ffmpeg.exe", "common Windows folder");
+            addEnvRelative(result, "ProgramFiles", "\\ffmpeg\\bin\\ffmpeg.exe");
+            addEnvRelative(result, "LOCALAPPDATA", "\\Microsoft\\WinGet\\Links\\ffmpeg.exe");
+            addEnvRelative(result, "USERPROFILE", "\\scoop\\shims\\ffmpeg.exe");
+            addEnvRelative(result, "ChocolateyInstall", "\\bin\\ffmpeg.exe");
+        } else if (os.contains("mac")) {
+            addConfigured(result, "/opt/homebrew/bin/ffmpeg", "Homebrew");
+            addConfigured(result, "/usr/local/bin/ffmpeg", "common macOS folder");
+        } else {
+            addConfigured(result, "/usr/bin/ffmpeg", "common Linux folder");
+            addConfigured(result, "/usr/local/bin/ffmpeg", "common Linux folder");
+            addConfigured(result, "/snap/bin/ffmpeg", "snap");
+        }
         return result;
+    }
+
+    private static void addEnvRelative(List<Candidate> target, String envName, String suffix) {
+        String base = System.getenv(envName);
+        if (base == null || base.isBlank()) return;
+        addConfigured(target, base + suffix, "environment " + envName);
     }
 
     /** Pojav's launcher already exports POJAV_FFMPEG_PATH; accept either the executable or its directory. */

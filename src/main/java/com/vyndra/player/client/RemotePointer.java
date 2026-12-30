@@ -100,6 +100,7 @@ final class RemotePointer {
 
     private static void dot(VertexConsumer vc, PoseStack.Pose pose, float px, float py, float pz,
                             Direction right, Direction up, Direction n, float s, int argb, float lift) {
+        lift *= ScreenRenderer.depthScale;
         int a = (argb >>> 24) & 0xFF, r = (argb >>> 16) & 0xFF, g = (argb >>> 8) & 0xFF, b = argb & 0xFF;
         float[][] c = {{-s, -s}, {s, -s}, {s, s}, {-s, s}}; // CCW seen from the front
         for (float[] k : c) {

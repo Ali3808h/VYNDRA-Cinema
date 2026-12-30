@@ -7,6 +7,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 @EventBusSubscriber(modid = VyndraPlayer.MOD_ID, value = Dist.CLIENT)
@@ -15,6 +16,18 @@ public final class ClientEvents {
 
     /** True while the attack key is still held after a screen used the press (a held key must not repeat the action). */
     private static boolean consumedScreenAttack;
+
+    /** /vyffmpeg status|install : check or (Windows) download FFmpeg. */
+    @SubscribeEvent
+    public static void onClientCommands(RegisterClientCommandsEvent event) {
+        event.getDispatcher().register(
+                net.minecraft.commands.Commands.literal("vyffmpeg")
+                        .executes(ctx -> { FfmpegInstaller.status(); return 1; })
+                        .then(net.minecraft.commands.Commands.literal("status")
+                                .executes(ctx -> { FfmpegInstaller.status(); return 1; }))
+                        .then(net.minecraft.commands.Commands.literal("install")
+                                .executes(ctx -> { FfmpegInstaller.install(); return 1; })));
+    }
 
     @SubscribeEvent
     public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) {

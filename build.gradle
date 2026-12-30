@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '1.0.0-c8-builder'
+version = '1.1.0-c10-ffmpeg'
 
 base {
     archivesName = 'vyndra_player'

@@ -25,7 +25,22 @@ public class ScreenGui extends Screen {
     private static final String[] VIDEO_EXT = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".gif"};
     private static final String[] IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"};
 
-    private static final int ACCENT = 0xFF4C6BE8, BG = 0xA0101119, BAR = 0xB01B1E36, LINE = 0xCC3B4170;
+    private static final int ACCENT = 0xFF4C6BE8, LINE = 0xCC3B4170;
+    /** Menu look: 0 = glass (the picture stays visible behind it), 1 = semi, 2 = solid. */
+    private static int glass = 0;
+    private static final int[] BG_ALPHA = {0x38, 0x90, 0xF0};
+    private static final int[] BAR_ALPHA = {0x66, 0xB0, 0xFF};
+    private static final float[] BTN_K = {0.55f, 0.85f, 1.0f};
+
+    private static int bg() { return (BG_ALPHA[glass] << 24) | 0x101119; }
+
+    private static int bar() { return (BAR_ALPHA[glass] << 24) | 0x1B1E36; }
+
+    /** A button colour with its alpha scaled for the current menu look. */
+    private static int ga(int argb) {
+        int a = Math.round(((argb >>> 24) & 0xFF) * BTN_K[glass]);
+        return (a << 24) | (argb & 0xFFFFFF);
+    }
     private static final int ROW = 24;
 
     private static Tab tab = Tab.VIDEOS;
@@ -37,6 +52,8 @@ public class ScreenGui extends Screen {
     private static String nameText = null;
     private static int newW = 1, newH = 1;
     private static boolean removeArmed;
+    /** Which corner of the screen stays when it is resized: bit 0 = right side, bit 1 = top. 0 = bottom-left. */
+    private static int anchor = 0;
     private int previewY = -1, countY = -1;
 
     private EditBox sourceBox;
@@ -55,6 +72,7 @@ public class ScreenGui extends Screen {
         scroll = 0;
         nameText = null;
         removeArmed = false;
+        anchor = 0;
         newW = Math.max(1, ClientAccess.tuMax - ClientAccess.tuMin + 1);
         newH = Math.max(1, ClientAccess.tvMax - ClientAccess.tvMin + 1);
     }
@@ -92,8 +110,8 @@ public class ScreenGui extends Screen {
 
         @Override
         public void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-            int fill = selected ? 0xE04C6BE8 : !active ? 0x70181A28 : isHoveredOrFocused() ? 0xE03F57B5 : 0xA02A2E4A;
-            g.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), selected ? 0xFF8FA3FF : LINE);
+            int fill = ga(selected ? 0xE04C6BE8 : !active ? 0x70181A28 : isHoveredOrFocused() ? 0xE03F57B5 : 0xC02A2E4A);
+            g.fill(getX(), getY(), getX() + getWidth(), getY() + getHeight(), selected ? 0xFF8FA3FF : ga(LINE));
             g.fill(getX() + 1, getY() + 1, getX() + getWidth() - 1, getY() + getHeight() - 1, fill);
             Font font = Minecraft.getInstance().font;
             int color = active || selected ? 0xFFFFFFFF : 0xFF6E7088;
@@ -300,6 +318,11 @@ public class ScreenGui extends Screen {
         }
         y += ROW;
         if (vis(y, 20)) addRenderableWidget(new BrightnessSlider(x, y, w, 20));
+        y += ROW;
+        if (vis(y, 20)) flat(glassLabel(), b -> {
+            glass = (glass + 1) % 3;
+            rebuildWidgets();
+        }, x, y, w, 20);
         y += ROW + 4;
 
         y = section(x, y, w, "Sound");
@@ -388,7 +411,7 @@ public class ScreenGui extends Screen {
         boolean mine = mayModify(be);
         y = section(x, y, w, "Size");
         if (!haveRect) return info(x, y, w, "Open this menu from a screen to resize it.");
-        y = info(x, y, w, "Now: " + curW + " x " + curH + "  (the top-left corner stays)");
+        y = info(x, y, w, "Now: " + curW + " x " + curH + "  (width x height)");
         if (vis(y, 18)) {
             numberBox(x, y, 40, newW, v -> newW = v);
             notePos.add(new int[] {x + 46, y + 4, 10, 1});
@@ -396,6 +419,13 @@ public class ScreenGui extends Screen {
             numberBox(x + 58, y, 40, newH, v -> newH = v);
             FlatButton apply = flat("Apply", b -> applyResize(curW, curH), x + w - 72, y, 72, 18);
             apply.active = mine;
+        }
+        y += 22;
+        if (vis(y, 18)) {
+            flat("Keep this corner: " + anchorLabel(), b -> {
+                anchor = (anchor + 1) % 4;
+                rebuildWidgets();
+            }, x, y, w, 18);
         }
         y += 22;
         previewY = y;
@@ -408,6 +438,10 @@ public class ScreenGui extends Screen {
             remove.active = mine;
         }
         return y + ROW;
+    }
+
+    private static String anchorLabel() {
+        return ((anchor & 2) == 0 ? "bottom" : "top") + "-" + ((anchor & 1) == 0 ? "left" : "right");
     }
 
     private void applyResize(int curW, int curH) {
@@ -437,34 +471,40 @@ public class ScreenGui extends Screen {
     private static void sendBuild(int op, int w, int h) {
         if (ClientAccess.targetPos == null) return;
         net.neoforged.neoforge.network.PacketDistributor.sendToServer(new com.vyndra.player.network.ScreenBuildPayload(
-                op, ClientAccess.targetPos, ClientAccess.targetPos, 0,
+                op, ClientAccess.targetPos, ClientAccess.targetPos, anchor,
                 ClientAccess.tuMin, ClientAccess.tuMax, ClientAccess.tvMin, ClientAccess.tvMax, w, h));
     }
 
     /** The 2D preview: green = stays, red = will be removed (the screen comes back to you), blue = new panel. */
     private void drawSizePreview(GuiGraphics g) {
         if (previewY < 0) return;
-        int curW = ClientAccess.tuMax - ClientAccess.tuMin + 1;
-        int curH = ClientAccess.tvMax - ClientAccess.tvMin + 1;
+        int oUMin = ClientAccess.tuMin, oUMax = ClientAccess.tuMax, oVMin = ClientAccess.tvMin, oVMax = ClientAccess.tvMax;
+        int curW = oUMax - oUMin + 1, curH = oVMax - oVMin + 1;
+        int nw = Math.max(0, newW), nh = Math.max(0, newH);
+        int nUMin = (anchor & 1) == 0 ? oUMin : oUMax - nw + 1;
+        int nUMax = nUMin + nw - 1;
+        int nVMin = (anchor & 2) == 0 ? oVMin : oVMax - nh + 1;
+        int nVMax = nVMin + nh - 1;
+        int uLo = Math.min(oUMin, nUMin), uHi = Math.max(oUMax, nUMax);
+        int vLo = Math.min(oVMin, nVMin), vHi = Math.max(oVMax, nVMax);
+        int cols = uHi - uLo + 1, rows = vHi - vLo + 1;
         int x = panelX + 8, w = panelW - 16;
-        int maxW = Math.max(curW, Math.max(1, newW)), maxH = Math.max(curH, Math.max(1, newH));
         int areaH = 62;
-        int cell = Math.max(1, Math.min(w / maxW, areaH / maxH));
-        cell = Math.min(cell, 10);
-        int ox = x + (w - maxW * cell) / 2;
+        int cell = Math.max(1, Math.min(10, Math.min(w / Math.max(1, cols), areaH / Math.max(1, rows))));
+        int ox = x + (w - cols * cell) / 2;
         g.enableScissor(panelX + 2, viewTop, panelX + panelW - 2, viewBottom);
         g.fill(x, previewY, x + w, previewY + areaH + 2, 0x60000000);
         int keep = 0, remove = 0, add = 0;
-        for (int i = 0; i < maxW; i++) {
-            for (int j = 0; j < maxH; j++) {
-                boolean old = i < curW && j < curH;
-                boolean fresh = i < Math.max(0, newW) && j < Math.max(0, newH);
+        for (int u = uLo; u <= uHi; u++) {
+            for (int v = vLo; v <= vHi; v++) {
+                boolean old = u >= oUMin && u <= oUMax && v >= oVMin && v <= oVMax;
+                boolean fresh = nw > 0 && nh > 0 && u >= nUMin && u <= nUMax && v >= nVMin && v <= nVMax;
                 int color;
                 if (old && fresh) { color = 0xFF3FBF5F; keep++; }
                 else if (old) { color = 0xFFE04848; remove++; }
                 else if (fresh) { color = 0xFF4C8BFF; add++; }
                 else continue;
-                int px = ox + i * cell, py = previewY + 1 + j * cell;
+                int px = ox + (u - uLo) * cell, py = previewY + 1 + (vHi - v) * cell; // top row = highest v
                 g.fill(px, py, px + cell, py + cell, color);
                 if (cell >= 4) g.fill(px, py, px + cell, py + 1, 0x40000000);
             }
@@ -595,6 +635,10 @@ public class ScreenGui extends Screen {
         return ScreenContent.fill() ? "Picture: fill whole screen" : "Picture: keep aspect ratio";
     }
 
+    private static String glassLabel() {
+        return "Menu look: " + (glass == 0 ? "Glass (see through)" : glass == 1 ? "Semi" : "Solid");
+    }
+
     private static String soundLabel() {
         return ScreenContent.sound() ? "Sound: ON" : "Sound: OFF";
     }
@@ -621,8 +665,8 @@ public class ScreenGui extends Screen {
 
     private void renderPanel(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         graphics.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1, LINE);
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, BG);
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + 19, BAR);
+        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, bg());
+        graphics.fill(panelX, panelY, panelX + panelW, panelY + 19, bar());
         graphics.fill(panelX, panelY + 19, panelX + panelW, panelY + 20, ACCENT);
 
         com.vyndra.player.block.ScreenBlockEntity owner = targetBe();

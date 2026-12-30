@@ -209,5 +209,17 @@ Sound now comes from the nearest powered screen you can hear: it gets quieter wi
 
 ### 1.0.0 — screen builder
 - Build a whole screen with two corners: hold screens, Shift + right-click = first corner, aim at the opposite corner (green preview = ok, red = cannot: not enough screens, something in the way, or too big), right-click = build, attack = cancel. Survival pays one screen per new panel, creative is free. Limit: 32 x 32 and 600 panels.
-- Settings > Size: type a new width and height, a 2D preview shows what stays (green), what is removed (red) and what is added (blue); Apply resizes (the top-left corner stays). "Remove whole screen" gives all the panels back.
+- Settings > Size: type a new width and height, a 2D preview shows what stays (green), what is removed (red) and what is added (blue); Apply resizes (you choose which corner stays). "Remove whole screen" gives all the panels back.
 - Small fixes from an AI review: volatile fields, connection cleanup, held attack key does not repeat, scroll fix.
+
+### 1.0.1 — fixes
+- Far-away screens: black speckles fixed (layers are lifted further from the panel with distance, so the depth buffer can tell them apart).
+- Removed the white square pointer; the remote's red dot is the pointer (also over the home screen and menus), and the crosshair hides while the remote aims at a screen.
+- Menu look setting (Glass / Semi / Solid); the default is see-through so the picture behind stays visible.
+- Resize: choose which corner stays (default bottom-left); the preview follows it.
+- YouTube: also tries separate picture + sound files (downloaded in pieces), uses only the clients that need no PO token (android_vr, web_embedded), and reports which client failed and why.
+
+## 1.1.0 — C10: FFmpeg for PC
+- Searches more places for FFmpeg (config `ffmpegPath`, `vyndra_video/ffmpeg/`, common Windows/macOS/Linux folders).
+- `/vyffmpeg status` and `/vyffmpeg install` (Windows 64-bit: downloads FFmpeg once into `vyndra_video/ffmpeg`).
+- Friendly chat message with a clickable install button when FFmpeg is missing.
