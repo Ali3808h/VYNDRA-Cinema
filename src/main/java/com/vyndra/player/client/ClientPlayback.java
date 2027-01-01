@@ -508,7 +508,7 @@ public final class ClientPlayback {
                         youtubePage = page;
                         YouTubeResolver.Result found = youtube(page);
                         if (stopped) return;
-                        if (ClientConfig.streamDirect() && !liveFailed.contains(page) && networkOk(ffmpeg, found.video())) {
+                        if (ClientConfig.streamDirect() && !liveFailed.contains(page)) {
                             // live: FFmpeg reads YouTube's files itself, introducing itself like the app that asked for them
                             agent = YouTubeResolver.agent();
                             resolved = found.video();

@@ -248,3 +248,10 @@ Sound now comes from the nearest powered screen you can hear: it gets quieter wi
 - YouTube tile on the smart-TV home opens a search screen (type a name or paste a link).
 - Clearer player controls, bigger progress bar, volume and state shown on the screen.
 - Smart-TV home restyled.
+
+## 1.3.2 — C14: YouTube live fix
+- YouTube links try live playback first (the protocol pre-check that sent them straight to download is removed). Falls back to download if live fails.
+
+## 1.4.0 — C15: YouTube results on the screen
+- Search is typed in a small box; results (with thumbnails) appear ON the smart-TV screen with scrolling.
+- Home button on the results page and on the player top bar to leave YouTube.

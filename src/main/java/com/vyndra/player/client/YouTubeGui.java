@@ -133,6 +133,7 @@ final class YouTubeGui extends Screen {
         loading = true;
         retryBtn.visible = false;
         status = "Searching YouTube...";
+        YouTubeScreen.setBusy(q);
         results = new ArrayList<>();
         scroll = 0;
         refreshRowButtons();
@@ -145,6 +146,9 @@ final class YouTubeGui extends Screen {
                         loading = false;
                         results = found;
                         cachedResults = new ArrayList<>(found);
+                        boolean back = YouTubeScreen.searchFromScreen();
+                        YouTubeScreen.setResults(found);
+                        if (back) onClose(); // the results are on the screen now
                         scroll = 0;
                         status = found.isEmpty() ? "No videos found for \"" + q + "\"." : found.size() + " videos found";
                         retryBtn.visible = found.isEmpty();
@@ -156,6 +160,9 @@ final class YouTubeGui extends Screen {
                 if (this.minecraft != null) {
                     this.minecraft.execute(() -> {
                         loading = false;
+                        boolean back = YouTubeScreen.searchFromScreen();
+                        YouTubeScreen.setError(msg);
+                        if (back) onClose();
                         status = "Search failed: " + msg;
                         retryBtn.visible = true;
                         refreshRowButtons();

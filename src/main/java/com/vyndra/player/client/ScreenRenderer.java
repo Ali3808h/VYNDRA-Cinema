@@ -88,7 +88,12 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
                     HomeRenderer.boot(be, facing, rect, poseStack, buffers, age);
                 } else if (!ScreenUi.isOpen() && ScreenContent.mode() == ScreenContent.Mode.IDLE) {
                     double[] aim = ScreenUi.aimedCanvas(level, be.getBlockPos(), facing, rect);
-                    HomeRenderer.home(be, facing, rect, poseStack, buffers, aim == null ? -1 : aim[0], aim == null ? -1 : aim[1]);
+                    double hx = aim == null ? -1 : aim[0], hy = aim == null ? -1 : aim[1];
+                    if (YouTubeScreen.viewOpen()) {
+                        YouTubeScreen.draw(be, facing, rect, poseStack, buffers, hx, hy);
+                    } else {
+                        HomeRenderer.home(be, facing, rect, poseStack, buffers, hx, hy);
+                    }
                 }
             }
         }

@@ -22,7 +22,7 @@ import java.util.Locale;
  * The menu is per player (client side), like the playback.
  */
 final class ScreenUi {
-    enum Action { NONE, PLAY_PAUSE, BACK, FWD, SEEK, CLOSE, STOP, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, SETTINGS, FILES }
+    enum Action { NONE, PLAY_PAUSE, BACK, FWD, SEEK, CLOSE, STOP, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, SETTINGS, FILES, HOME }
 
     /** Apps on the smart-TV home screen. */
     enum Tile { YOUTUBE, VIDEOS, IMAGES, SETTINGS }
@@ -71,6 +71,7 @@ final class ScreenUi {
         // top row: settings, apps, close
         list.add(new Btn(Action.SETTINGS, "Settings", M, 6f, 48f, 16f));
         list.add(new Btn(Action.FILES, "Apps", M + 52f, 6f, 32f, 16f));
+        list.add(new Btn(Action.HOME, "Home", M + 88f, 6f, 36f, 16f));
         list.add(new Btn(Action.CLOSE, "X", cw - M - 16f, 6f, 16f, 16f));
         // centre: back / play-pause / forward
         if (video) {
@@ -192,8 +193,16 @@ final class ScreenUi {
                 // smart-TV home screen: click an app tile
                 if (hit.getDirection() != f) return;
                 double[] c = canvasPoint(pos, f, hit.getLocation(), r);
+                if (YouTubeScreen.viewOpen()) { // the YouTube results page is on the screen
+                    ScreenEffects.click(1.0f);
+                    YouTubeScreen.click(c[0], c[1], canvasWidth(r));
+                    return;
+                }
                 Tile tile = homeHit(c[0], c[1], r);
-                if (tile != null) {
+                if (tile == Tile.YOUTUBE) {
+                    ScreenEffects.click(1.2f);
+                    YouTubeScreen.openView();
+                } else if (tile != null) {
                     ScreenEffects.click(1.2f);
                     ClientGui.openScreenControls(tile.name());
                 }
@@ -326,6 +335,11 @@ final class ScreenUi {
             case FILES -> {
                 close();
                 ClientGui.openScreenControls();
+            }
+            case HOME -> {
+                close();
+                ClientPlayback.stop();
+                YouTubeScreen.leave();
             }
             case NONE -> { }
         }
