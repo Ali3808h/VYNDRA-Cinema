@@ -27,11 +27,13 @@ final class AudioPlayer {
     private final String libDir;
     private final String file;
     private final double startAt;
+    private final String agent;
     private volatile boolean stopped;
     private volatile Process process;
     private Thread thread;
 
-    AudioPlayer(String ffmpeg, String libDir, String file, double startAt) {
+    AudioPlayer(String ffmpeg, String libDir, String file, double startAt, String agent) {
+        this.agent = agent;
         this.ffmpeg = ffmpeg;
         this.libDir = libDir;
         this.file = file;
@@ -59,6 +61,7 @@ final class AudioPlayer {
                     file.toLowerCase(java.util.Locale.ROOT).startsWith("http") ? "http,https,tcp,tls,crypto,file" : "file"));
             if (file.toLowerCase(java.util.Locale.ROOT).startsWith("http")) {
                 command.addAll(List.of("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"));
+                if (agent != null) command.addAll(List.of("-user_agent", agent));
             }
             if (startAt > 0) {
                 command.add("-ss");

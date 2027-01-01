@@ -62,9 +62,9 @@ final class ScreenUiRenderer {
         boolean paused = ClientPlayback.isPaused();
 
         // light dim everywhere, darker bands at the top and bottom (like the YouTube player)
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, ch, 0x38000000, 0.001f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 30, 0xA0000000, 0.0015f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 116, cw, ch - 116, 0xA0000000, 0.0015f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, ch, 0x28000000, 0.001f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 30, 0x80000000, 0.0015f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 116, cw, ch - 116, 0x80000000, 0.0015f);
 
         double hx = ScreenUi.hoverX(), hy = ScreenUi.hoverY();
         java.util.List<ScreenUi.Btn> buttons = ScreenUi.layout(cw);

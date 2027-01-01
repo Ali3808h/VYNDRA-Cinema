@@ -71,7 +71,12 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         if (rect.powered) {
             if (ScreenUi.isOpen() && ScreenUiRenderer.isMaster(be, facing, rect)) {
                 ScreenUi.update(level, rect);
-                if (ScreenUi.isOpen()) ScreenUiRenderer.draw(be, facing, rect, poseStack, buffers);
+                if (ScreenUi.isOpen()) {
+                    // The controls write depth, so panels drawn after them could not paint their part of the video
+                    // (black screen). Paint the whole picture under them first.
+                    drawPicture(be, facing, rect, anim, poseStack, buffers, true);
+                    ScreenUiRenderer.draw(be, facing, rect, poseStack, buffers);
+                }
             }
             if (RemotePointer.isAt(be.getBlockPos()) && ClientAccess.canControl(be)) {
                 RemotePointer.drawDot(be, facing, poseStack, buffers); // the remote's red dot is its pointer, also over menus
@@ -87,6 +92,14 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
                 }
             }
         }
+        drawPicture(be, facing, rect, anim, poseStack, buffers, false);
+    }
+
+    /** Draws this panel's cell of the picture, or (whole = true) the picture over the entire screen from this panel. */
+    private static void drawPicture(ScreenBlockEntity be, Direction facing, ScreenGroups.Rect rect, float[] anim,
+                                    PoseStack poseStack, MultiBufferSource buffers, boolean whole) {
+        Direction right = ScreenGeometry.right(facing);
+        Direction up = ScreenGeometry.up(facing);
         net.minecraft.resources.ResourceLocation picture = ScreenContent.current();
         if (picture == null) return;
         // what you play yourself shows only on screens you may control; a server broadcast shows on all of them
@@ -98,10 +111,10 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         int v = ScreenGeometry.coord(be.getBlockPos(), up);
 
         // this cell, as fractions of the whole screen (x from the left, y from the top)
-        float su0 = (u - rect.uMin) / (float) groupW;
-        float su1 = (u - rect.uMin + 1) / (float) groupW;
-        float sy0 = (rect.vMax - v) / (float) groupH;
-        float sy1 = (rect.vMax - v + 1) / (float) groupH;
+        float su0 = whole ? 0f : (u - rect.uMin) / (float) groupW;
+        float su1 = whole ? 1f : (u - rect.uMin + 1) / (float) groupW;
+        float sy0 = whole ? 0f : (rect.vMax - v) / (float) groupH;
+        float sy1 = whole ? 1f : (rect.vMax - v + 1) / (float) groupH;
 
         // fit the picture inside the whole screen without stretching (black bars stay the panel itself)
         float screenAspect = groupW / (float) groupH;
@@ -134,10 +147,10 @@ public class ScreenRenderer implements BlockEntityRenderer<ScreenBlockEntity> {
         float tv0 = (iy0 - fy0) / (fy1 - fy0), tv1 = (iy1 - fy0) / (fy1 - fy0);
 
         // position inside this block, along the right axis (a) and the up axis (b), each in [-0.5, 0.5]
-        float a0 = (ix0 - su0) / (su1 - su0) - 0.5f;
-        float a1 = (ix1 - su0) / (su1 - su0) - 0.5f;
-        float bTop = 0.5f - (iy0 - sy0) / (sy1 - sy0);
-        float bBottom = 0.5f - (iy1 - sy0) / (sy1 - sy0);
+        float a0 = (rect.uMin - u) - 0.5f + ix0 * groupW;
+        float a1 = (rect.uMin - u) - 0.5f + ix1 * groupW;
+        float bTop = (rect.vMax - v) + 0.5f - iy0 * groupH;
+        float bBottom = (rect.vMax - v) + 0.5f - iy1 * groupH;
 
         // centre of the front plane: the panel hugs the opposite wall, so the front face is 0.375 behind the
         // block centre measured along the facing direction (minus a tiny lift to avoid z-fighting)

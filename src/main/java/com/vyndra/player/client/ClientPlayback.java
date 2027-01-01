@@ -134,7 +134,13 @@ public final class ClientPlayback {
         Session s = session;
         session = null;
         paused = false;
-        if (s != null) s.stop();
+        if (s != null) {
+            s.stopped = true;
+            // killing processes and closing network streams can take a moment: never on the game thread
+            Thread killer = new Thread(s::stop, "vyndra-video-stop");
+            killer.setDaemon(true);
+            killer.start();
+        }
         ScreenContent.setMode(ScreenContent.Mode.IDLE);
     }
 
@@ -168,7 +174,10 @@ public final class ClientPlayback {
         pausedFromServer = s.fromServer;
         pausedPosition = s.position();
         session = null;
-        s.stop();
+        s.stopped = true;
+        Thread killer = new Thread(s::stop, "vyndra-video-stop");
+        killer.setDaemon(true);
+        killer.start();
         paused = true; // mode stays VIDEO so the last frame remains visible
     }
 
@@ -283,6 +292,21 @@ public final class ClientPlayback {
 
     static void forgetFfmpeg() { cachedFfmpeg = null; }
 
+    private record Resolved(YouTubeResolver.Result result, long at) {}
+
+    /** YouTube's direct links stay valid for hours: remember them so seeking does not ask again. */
+    private static final Map<String, Resolved> youtubeLinks = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> liveFailed = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static YouTubeResolver.Result youtube(String page) throws Exception {
+        Resolved known = youtubeLinks.get(page);
+        if (known != null && System.currentTimeMillis() - known.at() < 30 * 60_000L) return known.result();
+        chat("[VYNDRA] Opening the YouTube link (experimental)...");
+        YouTubeResolver.Result found = YouTubeResolver.resolve(page);
+        youtubeLinks.put(page, new Resolved(found, System.currentTimeMillis()));
+        return found;
+    }
+
     // ---- progress, seeking (the on-screen player bar) ----
 
     private static volatile double knownDuration;
@@ -346,12 +370,14 @@ public final class ClientPlayback {
             java.util.regex.Pattern.compile("Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)");
 
     /** Asks FFmpeg for the video length in the background (it prints it when opening a file without an output). */
-    private static void probeDuration(String ffmpeg, String libDir, String input, String forSource) {
+    private static void probeDuration(String ffmpeg, String libDir, String input, String forSource, String agent) {
         Thread t = new Thread(() -> {
             try {
                 boolean net = input.toLowerCase(Locale.ROOT).startsWith("http");
                 List<String> cmd = new ArrayList<>(List.of(ffmpeg, "-hide_banner", "-nostdin",
-                        "-protocol_whitelist", net ? "http,https,tcp,tls,crypto,file" : "file", "-i", input));
+                        "-protocol_whitelist", net ? "http,https,tcp,tls,crypto,file" : "file"));
+                if (net && agent != null) cmd.addAll(List.of("-user_agent", agent));
+                cmd.addAll(List.of("-i", input));
                 ProcessBuilder builder = new ProcessBuilder(cmd);
                 prepareEnvironment(builder.environment(), libDir);
                 builder.redirectErrorStream(true);
@@ -402,6 +428,8 @@ public final class ClientPlayback {
         volatile boolean holdImage;
         boolean blockedPicture;
         volatile Process process;
+        /** User agent FFmpeg must use for live YouTube links, else null. */
+        String agent;
 
         final boolean fromServer;
         final double startAt;
@@ -463,6 +491,8 @@ public final class ClientPlayback {
                 Path streamTarget = null;
                 String soundFile = null; // a separate sound file (YouTube gives picture and sound apart)
                 String directLink = null; // set when FFmpeg reads the link itself
+                String youtubePage = null;
+                agent = null;
                 if (YouTubeResolver.isYouTube(resolved)) {
                     // YouTube page link: ask for the direct files once, keep cached copies under the page link
                     String page = resolved;
@@ -475,15 +505,20 @@ public final class ClientPlayback {
                     } else if (isUsableCache(whole)) {
                         resolved = whole.toString();
                     } else {
-                        chat("[VYNDRA] Opening the YouTube link (experimental)...");
-                        YouTubeResolver.Result found = YouTubeResolver.resolve(page);
+                        youtubePage = page;
+                        YouTubeResolver.Result found = youtube(page);
                         if (stopped) return;
-                        chat("[VYNDRA] Downloading the YouTube video...");
-                        if (found.audio() != null) {
-                            soundFile = download(found.audio(), sound);
-                            resolved = download(found.video(), picture);
+                        if (ClientConfig.streamDirect() && !liveFailed.contains(page) && networkOk(ffmpeg, found.video())) {
+                            // live: FFmpeg reads YouTube's files itself, introducing itself like the app that asked for them
+                            agent = YouTubeResolver.agent();
+                            resolved = found.video();
+                            soundFile = found.audio();
+                            directLink = found.video();
                         } else {
-                            resolved = download(found.video(), whole);
+                            chat("[VYNDRA] Downloading the YouTube video...");
+                            String[] files = downloadYouTube(found, page);
+                            resolved = files[0];
+                            soundFile = files[1];
                         }
                     }
                 } else if (lowerResolved.startsWith("http://") || lowerResolved.startsWith("https://")) {
@@ -507,7 +542,7 @@ public final class ClientPlayback {
                 String inputSpec = streaming ? "pipe:0" : resolved;
                 boolean firstPass = true;
                 String localFile = streaming ? null : resolved;
-                if (!streaming && !image) probeDuration(ffmpeg[0], ffmpeg[1], resolved, source);
+                if (!streaming && !image && knownDuration <= 0) probeDuration(ffmpeg[0], ffmpeg[1], resolved, source, agent);
 
                 while (true) {
                     if (streaming && Files.isRegularFile(streamTarget)) {
@@ -519,7 +554,7 @@ public final class ClientPlayback {
                     double seek = firstPass ? startAt : 0.0;
                     baseOffset = seek;
                     iterationFrames = 0;
-                    List<String> command = buildCommand(ffmpeg[0], inputSpec, w, h, image, streaming ? 0.0 : seek);
+                    List<String> command = buildCommand(ffmpeg[0], inputSpec, w, h, image, streaming ? 0.0 : seek, agent);
                     java.net.HttpURLConnection connection = streaming ? openConnection(streamUrl) : null;
                     ProcessBuilder builder = new ProcessBuilder(command);
                     prepareEnvironment(builder.environment(), ffmpeg[1]);
@@ -537,7 +572,7 @@ public final class ClientPlayback {
                         return;
                     }
                     if (!image && localFile != null && ScreenContent.sound()) {
-                        audio = new AudioPlayer(ffmpeg[0], ffmpeg[1], soundFile != null ? soundFile : localFile, seek);
+                        audio = new AudioPlayer(ffmpeg[0], ffmpeg[1], soundFile != null ? soundFile : localFile, seek, agent);
                         audio.start();
                         if (stopped) audio.stop();
                     }
@@ -598,7 +633,16 @@ public final class ClientPlayback {
                     if (frames == 0 && directLink != null && (seek == 0 || seek < knownDuration - 2)) {
                         // this FFmpeg or this server cannot play it live: use the download way instead
                         chat("[VYNDRA] Live playback failed, downloading the video first...");
-                        String file = download(directLink);
+                        String file;
+                        if (youtubePage != null) {
+                            liveFailed.add(youtubePage);
+                            String[] files = downloadYouTube(youtube(youtubePage), youtubePage);
+                            file = files[0];
+                            soundFile = files[1];
+                            agent = null;
+                        } else {
+                            file = download(directLink);
+                        }
                         directLink = null;
                         inputSpec = file;
                         localFile = file;
@@ -643,6 +687,12 @@ public final class ClientPlayback {
             }
         }
 
+
+        private String[] downloadYouTube(YouTubeResolver.Result found, String page) throws Exception {
+            if (found.audio() == null) return new String[] {download(found.video(), cacheTarget(page)), null};
+            String sound = download(found.audio(), cacheTarget(page + "&vyndra=audio"));
+            return new String[] {download(found.video(), cacheTarget(page + "&vyndra=picture")), sound};
+        }
 
         private Path cacheTarget(String url) throws Exception {
             Path dir = Minecraft.getInstance().gameDirectory.toPath().resolve("vyndra_video").resolve("cache");
@@ -1006,7 +1056,7 @@ public final class ClientPlayback {
         return false;
     }
 
-    private static List<String> buildCommand(String ffmpeg, String source, int W, int H, boolean image, double seek) {
+    private static List<String> buildCommand(String ffmpeg, String source, int W, int H, boolean image, double seek, String agent) {
         boolean network = source.toLowerCase(Locale.ROOT).startsWith("http");
         String filter = "fps=" + FPS + ",scale=" + W + ":" + H
                 + ":force_original_aspect_ratio=decrease:flags=fast_bilinear,"
@@ -1018,6 +1068,7 @@ public final class ClientPlayback {
                 "-protocol_whitelist", network ? "http,https,tcp,tls,crypto" : "file,pipe"));
         if (network) {
             command.addAll(List.of("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"));
+            if (agent != null) command.addAll(List.of("-user_agent", agent));
         }
         if (seek > 0 && !image) command.addAll(List.of("-ss", String.format(Locale.ROOT, "%.3f", seek)));
         command.addAll(List.of("-i", source, "-an", "-vf", filter));

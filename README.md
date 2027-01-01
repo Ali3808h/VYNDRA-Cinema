@@ -238,3 +238,8 @@ Sound now comes from the nearest powered screen you can hear: it gets quieter wi
 - Downloads: half files are never kept; restarting quickly no longer deletes the new download.
 - Loop and Sound buttons apply to the video already playing; resume keeps "show to everyone".
 - Audio can no longer keep playing after Stop; building tools respect adventure/spectator mode and protected areas.
+
+## 1.3.0 — C12: live YouTube, picture behind the controls, smooth seeking
+- YouTube plays live (FFmpeg reads the links with the matching user agent); it downloads only if live playback fails or `streamDirect=false`.
+- The video stays visible and moving behind the on-screen controls.
+- Seeking no longer stops the old playback on the game thread and reuses the YouTube links.
