@@ -55,7 +55,11 @@ final class AudioPlayer {
         int[] buffers = new int[0];
         try {
             List<String> command = new java.util.ArrayList<>(List.of(
-                    ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file"));
+                    ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist",
+                    file.toLowerCase(java.util.Locale.ROOT).startsWith("http") ? "http,https,tcp,tls,crypto,file" : "file"));
+            if (file.toLowerCase(java.util.Locale.ROOT).startsWith("http")) {
+                command.addAll(List.of("-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"));
+            }
             if (startAt > 0) {
                 command.add("-ss");
                 command.add(String.format(java.util.Locale.ROOT, "%.3f", startAt));
@@ -75,6 +79,7 @@ final class AudioPlayer {
                 return;
             }
 
+            AL10.alGetError(); // forget an older error so it is not blamed on this source
             source = AL10.alGenSources();
             if (source == 0 || AL10.alGetError() != AL10.AL_NO_ERROR) {
                 LOGGER.warn("VYNDRA audio: OpenAL source not available");

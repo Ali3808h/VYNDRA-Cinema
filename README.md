@@ -223,3 +223,18 @@ Sound now comes from the nearest powered screen you can hear: it gets quieter wi
 - Searches more places for FFmpeg (config `ffmpegPath`, `vyndra_video/ffmpeg/`, common Windows/macOS/Linux folders).
 - `/vyffmpeg status` and `/vyffmpeg install` (Windows 64-bit: downloads FFmpeg once into `vyndra_video/ffmpeg`).
 - Friendly chat message with a clickable install button when FFmpeg is missing.
+
+## 1.2.0 — C11: live streaming and a YouTube-style player
+- Links to video files now play live (no download, no size limit) when FFmpeg can open https; `streamDirect=false` in the config restores download-first.
+- On-screen player like YouTube: settings/apps/close on top, title + channel (screen owner), play/pause, -10/+10 seconds, progress bar you can click to seek, time, volume/sound/loop/fit/stop. It hides when you stop pointing at the screen.
+- Clearer message when YouTube blocks the connection with a bot check.
+
+## 1.2.1 — C11b: YouTube request flow updated
+- Asks YouTube like current phone/headset apps: anonymous visitor id first, clients ANDROID (reel endpoint) → VISIONOS → ANDROID_VR → WEB_EMBEDDED, `cpn` added to file links, the download uses the same app identity that asked for the link.
+
+## 1.2.2 — C11c: stability
+- A live link that this FFmpeg or server cannot play now falls back to downloading.
+- YouTube: a cached picture is never replayed without its sound; one client answering strangely no longer stops the others.
+- Downloads: half files are never kept; restarting quickly no longer deletes the new download.
+- Loop and Sound buttons apply to the video already playing; resume keeps "show to everyone".
+- Audio can no longer keep playing after Stop; building tools respect adventure/spectator mode and protected areas.

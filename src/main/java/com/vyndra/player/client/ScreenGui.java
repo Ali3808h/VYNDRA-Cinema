@@ -203,6 +203,7 @@ public class ScreenGui extends Screen {
         flat("Stop", b -> stopPressed(), x + 2 * (quarter + 4), y, quarter, 20);
         flat(loopLabel(), b -> {
             lastLoop = !lastLoop;
+            ClientPlayback.setLoop(lastLoop);
             b.setMessage(Component.literal(loopLabel()));
         }, x + 3 * (quarter + 4), y, quarter, 20);
         y += 24;
@@ -313,6 +314,7 @@ public class ScreenGui extends Screen {
             }, x, y, half, 20);
             flat(loopLabel(), b -> {
                 lastLoop = !lastLoop;
+                ClientPlayback.setLoop(lastLoop);
                 b.setMessage(Component.literal(loopLabel()));
             }, x + half + 4, y, half, 20);
         }
@@ -329,6 +331,7 @@ public class ScreenGui extends Screen {
         if (vis(y, 20)) {
             flat(soundLabel(), b -> {
                 ScreenContent.setSound(!ScreenContent.sound());
+                if (ScreenContent.sound()) ClientPlayback.soundTurnedOn();
                 b.setMessage(Component.literal(soundLabel()));
             }, x, y, half, 20);
             flat(spatialLabel(), b -> {

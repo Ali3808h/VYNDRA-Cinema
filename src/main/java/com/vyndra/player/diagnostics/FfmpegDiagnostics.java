@@ -82,6 +82,19 @@ public final class FfmpegDiagnostics {
         return new String[] { c.command(), c.parentDirectory() == null ? "" : c.parentDirectory().toAbsolutePath().normalize().toString() };
     }
 
+    /** True when this FFmpeg can open http (or https) links itself, so videos can play live without downloading. */
+    public static boolean supportsNetwork(String command, String libDir, boolean https) {
+        try {
+            Path dir = libDir == null || libDir.isEmpty() ? null : Path.of(libDir);
+            ProcessResult r = ProcessRunner.run(List.of(command, "-hide_banner", "-protocols"), dir);
+            if (!r.succeeded()) return false;
+            String text = r.stdout() + "\n" + r.stderr();
+            return https ? hasProtocol(text, "https") : hasProtocol(text, "http");
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private static boolean hasProtocol(String text, String name) {
         for (String line : text.split("\\R")) {
             if (line.trim().equals(name)) return true;

@@ -61,38 +61,82 @@ final class YouTubeResolver {
     /** video = direct link to a picture file; audio = direct link to a separate sound file, or null when the video has sound. */
     record Result(String video, String audio) {}
 
-    /** Per yt-dlp's PO-token guide only these need no PO token: android_vr and web_embedded (embeddable videos only). */
-    private static final String[] CLIENT_NAMES = {"ANDROID_VR", "WEB_EMBEDDED"};
+    /** One way of asking YouTube (the app identity it should believe it is talking to). */
+    private record Client(String name, String id, String version, String screen, String platform, String make,
+                          String model, String osName, String osVersion, int sdk, String agent,
+                          boolean gapis, boolean reel, boolean visitorFromWeb) {}
 
-    /** The user agent the android_vr links expect (the file download uses it too). */
-    static final String ANDROID_VR_AGENT = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+    private static final String GAPIS = "https://youtubei.googleapis.com/youtubei/v1/";
+    private static final String WEB = "https://www.youtube.com/youtubei/v1/";
+
+    /** Tried in this order. The first ones identify as phone / headset apps and need no sign-in token. */
+    private static final Client[] CLIENTS = {
+            new Client("ANDROID", "3", "21.03.36", "WATCH", "MOBILE", null, null, "Android", "16", 36,
+                    "com.google.android.youtube/21.03.36 (Linux; U; Android 15; US) gzip", true, true, false),
+            new Client("VISIONOS", "101", "1.04", "WATCH", "MOBILE", "Apple", "RealityDevice17,1", "visionOS",
+                    "26.6.0.23O770", -1,
+                    "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)",
+                    true, false, true),
+            new Client("ANDROID_VR", "28", "1.65.10", "WATCH", "MOBILE", "Oculus", "Quest 3", "Android", "12L", 32,
+                    "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    true, false, false),
+            new Client("WEB_EMBEDDED", "56", "1.20250310.01.00", "EMBED", "DESKTOP", null, null, null, null, -1,
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36",
+                    false, false, false),
+    };
+
+    /** The user agent the file download must use: googlevideo links only work with the app that asked for them. */
+    private static volatile String downloadAgent = CLIENTS[0].agent();
+
+    static String agent() { return downloadAgent; }
+
+    /** Kept for older callers. */
+    static final String ANDROID_VR_AGENT = CLIENTS[2].agent();
+
+    private static final String NONCE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    private static final java.util.Random RANDOM = new java.util.Random();
+
+    private static String randomString(int length) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) sb.append(NONCE_CHARS.charAt(RANDOM.nextInt(NONCE_CHARS.length())));
+        return sb.toString();
+    }
 
     /** Returns direct links for the video (and its sound). Throws IllegalArgumentException with a readable reason. */
     static Result resolve(String url) throws Exception {
         String id = videoId(url);
         if (id == null) throw new IllegalArgumentException("This is not a valid YouTube video link.");
         StringBuilder report = new StringBuilder();
-        for (int client = 0; client < CLIENT_NAMES.length; client++) {
-            JsonObject response;
-            try {
-                response = ask(id, client);
-            } catch (java.io.IOException network) {
-                report.append(CLIENT_NAMES[client]).append(": ").append(network.getMessage()).append("; ");
-                continue;
+        for (Client client : CLIENTS) {
+            String cpn = randomString(16);
+            try { // one client answering strangely must not stop the others
+                JsonObject response = ask(id, client, cpn);
+                JsonObject status = response.has("playabilityStatus") && response.get("playabilityStatus").isJsonObject()
+                        ? response.getAsJsonObject("playabilityStatus") : null;
+                if (status != null && status.has("status") && !"OK".equals(status.get("status").getAsString())) {
+                    String reason = status.has("reason") ? status.get("reason").getAsString() : status.get("status").getAsString();
+                    report.append(client.name()).append(": ").append(reason).append("; ");
+                    continue;
+                }
+                Result best = pick(response);
+                if (best != null) {
+                    downloadAgent = client.agent();
+                    return new Result(withNonce(best.video(), cpn), best.audio() == null ? null : withNonce(best.audio(), cpn));
+                }
+                report.append(client.name()).append(": ").append(describe(response)).append("; ");
+            } catch (Exception problem) {
+                report.append(client.name()).append(": ").append(problem.getMessage()).append("; ");
             }
-            JsonObject status = response.has("playabilityStatus") && response.get("playabilityStatus").isJsonObject()
-                    ? response.getAsJsonObject("playabilityStatus") : null;
-            if (status != null && status.has("status") && !"OK".equals(status.get("status").getAsString())) {
-                String reason = status.has("reason") ? status.get("reason").getAsString() : status.get("status").getAsString();
-                report.append(CLIENT_NAMES[client]).append(": ").append(reason).append("; ");
-                continue;
-            }
-            Result best = pick(response);
-            if (best != null) return best;
-            report.append(CLIENT_NAMES[client]).append(": ").append(describe(response)).append("; ");
         }
-        throw new IllegalArgumentException("YouTube link could not be opened [" + report + "]. YouTube support is experimental: "
+        String why = report.toString().toLowerCase(java.util.Locale.ROOT).contains("not a bot")
+                ? " YouTube blocked this internet connection (bot check); a different network or a VPN may help. " : " ";
+        throw new IllegalArgumentException("YouTube link could not be opened [" + report + "]." + why + "YouTube support is experimental: "
                 + "use a direct video link, or save the video into vyndra_video/videos and play it from there.");
+    }
+
+    /** Apps add the playback nonce they sent (cpn) to the file address; YouTube expects it back. */
+    private static String withNonce(String url, String cpn) {
+        return url.contains("cpn=") ? url : url + (url.contains("?") ? "&" : "?") + "cpn=" + cpn;
     }
 
     private static String describe(JsonObject response) {
@@ -151,45 +195,108 @@ final class YouTubeResolver {
         return found;
     }
 
-    private static JsonObject ask(String id, int client) throws Exception {
-        String clientJson;
-        String userAgent;
-        String clientId;
-        String version;
-        String extra = "";
-        if (client == 0) {
-            version = "1.60.19";
-            clientId = "28";
-            userAgent = ANDROID_VR_AGENT;
-            clientJson = "{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.60.19\",\"deviceMake\":\"Oculus\","
-                    + "\"deviceModel\":\"Quest 3\",\"androidSdkVersion\":32,\"osName\":\"Android\",\"osVersion\":\"12L\","
-                    + "\"hl\":\"en\",\"gl\":\"US\"}";
-        } else {
-            version = "1.20250310.01.00";
-            clientId = "56";
-            userAgent = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36";
-            clientJson = "{\"clientName\":\"WEB_EMBEDDED_PLAYER\",\"clientVersion\":\"1.20250310.01.00\",\"hl\":\"en\",\"gl\":\"US\"}";
-            extra = ",\"thirdParty\":{\"embedUrl\":\"https://www.youtube.com/\"}";
+    private static JsonObject context(Client c, String visitorData) {
+        JsonObject client = new JsonObject();
+        client.addProperty("clientName", c.name());
+        client.addProperty("clientVersion", c.version());
+        client.addProperty("clientScreen", c.screen());
+        client.addProperty("platform", c.platform());
+        if (c.make() != null) client.addProperty("deviceMake", c.make());
+        if (c.model() != null) client.addProperty("deviceModel", c.model());
+        if (c.osName() != null) client.addProperty("osName", c.osName());
+        if (c.osVersion() != null) client.addProperty("osVersion", c.osVersion());
+        if (c.sdk() > 0) client.addProperty("androidSdkVersion", c.sdk());
+        if (visitorData != null && !visitorData.isEmpty()) client.addProperty("visitorData", visitorData);
+        client.addProperty("hl", "en");
+        client.addProperty("gl", "US");
+        client.addProperty("utcOffsetMinutes", 0);
+        JsonObject context = new JsonObject();
+        context.add("client", client);
+        if (c.name().equals("WEB_EMBEDDED")) {
+            JsonObject third = new JsonObject();
+            third.addProperty("embedUrl", "https://www.youtube.com/");
+            context.add("thirdParty", third);
         }
-        String body = "{\"context\":{\"client\":" + clientJson + extra + "},\"videoId\":\"" + id
-                + "\",\"contentCheckOk\":true,\"racyCheckOk\":true}";
-        HttpURLConnection c = (HttpURLConnection) new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection();
+        JsonObject request = new JsonObject();
+        request.add("internalExperimentFlags", new JsonArray());
+        request.addProperty("useSsl", true);
+        context.add("request", request);
+        JsonObject user = new JsonObject();
+        user.addProperty("lockedSafetyMode", false);
+        context.add("user", user);
+        return context;
+    }
+
+    /** Apps first ask YouTube for an anonymous visitor id and send it along with every request. */
+    private static String visitorData(Client c) {
         try {
-            c.setRequestMethod("POST");
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(20000);
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
-            c.setRequestProperty("User-Agent", userAgent);
-            c.setRequestProperty("X-YouTube-Client-Name", clientId);
-            c.setRequestProperty("X-YouTube-Client-Version", version);
-            c.setRequestProperty("Origin", "https://www.youtube.com");
-            try (OutputStream out = c.getOutputStream()) {
-                out.write(body.getBytes(StandardCharsets.UTF_8));
+            JsonObject body = new JsonObject();
+            body.add("context", context(c, null));
+            JsonObject answer = post((c.visitorFromWeb() ? WEB : GAPIS) + "visitor_id?prettyPrint=false", c, body);
+            if (answer.has("responseContext") && answer.get("responseContext").isJsonObject()) {
+                JsonObject rc = answer.getAsJsonObject("responseContext");
+                if (rc.has("visitorData")) return rc.get("visitorData").getAsString();
             }
-            int code = c.getResponseCode();
+        } catch (Exception ignored) {
+            // asking without a visitor id still works sometimes
+        }
+        return null;
+    }
+
+    private static JsonObject ask(String id, Client c, String cpn) throws Exception {
+        if (!c.gapis()) { // web embed: the old plain request
+            JsonObject body = new JsonObject();
+            body.add("context", context(c, null));
+            body.addProperty("videoId", id);
+            body.addProperty("contentCheckOk", true);
+            body.addProperty("racyCheckOk", true);
+            return post(WEB + "player?prettyPrint=false", c, body);
+        }
+        String visitor = visitorData(c);
+        JsonObject body = new JsonObject();
+        body.add("context", context(c, visitor));
+        String t = "&t=" + randomString(12) + "&id=" + id;
+        if (c.reel()) {
+            JsonObject player = new JsonObject();
+            player.addProperty("videoId", id);
+            player.addProperty("cpn", cpn);
+            player.addProperty("contentCheckOk", true);
+            player.addProperty("racyCheckOk", true);
+            body.add("playerRequest", player);
+            body.addProperty("disablePlayerResponse", false);
+            JsonObject answer = post(GAPIS + "reel/reel_item_watch?prettyPrint=false" + t + "&$fields=playerResponse", c, body);
+            return answer.has("playerResponse") && answer.get("playerResponse").isJsonObject()
+                    ? answer.getAsJsonObject("playerResponse") : new JsonObject();
+        }
+        body.addProperty("videoId", id);
+        body.addProperty("cpn", cpn);
+        body.addProperty("contentCheckOk", true);
+        body.addProperty("racyCheckOk", true);
+        return post(GAPIS + "player?prettyPrint=false" + t, c, body);
+    }
+
+    private static JsonObject post(String address, Client c, JsonObject body) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(address).openConnection();
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(20000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("User-Agent", c.agent());
+            if (c.gapis()) {
+                conn.setRequestProperty("X-Goog-Api-Format-Version", "2");
+            } else {
+                conn.setRequestProperty("X-YouTube-Client-Name", c.id());
+                conn.setRequestProperty("X-YouTube-Client-Version", c.version());
+                conn.setRequestProperty("Origin", "https://www.youtube.com");
+            }
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
             if (code / 100 != 2) throw new java.io.IOException("HTTP " + code);
-            try (InputStream in = c.getInputStream()) {
+            try (InputStream in = conn.getInputStream()) {
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                 byte[] chunk = new byte[16384];
                 int n;
@@ -202,7 +309,7 @@ final class YouTubeResolver {
                 return parsed.getAsJsonObject();
             }
         } finally {
-            c.disconnect();
+            conn.disconnect();
         }
     }
 }

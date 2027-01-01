@@ -22,7 +22,7 @@ import java.util.Locale;
  * The menu is per player (client side), like the playback.
  */
 final class ScreenUi {
-    enum Action { NONE, CONTINUE, STOP, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, FILES }
+    enum Action { NONE, PLAY_PAUSE, BACK, FWD, SEEK, CLOSE, STOP, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, SETTINGS, FILES }
 
     /** Apps on the smart-TV home screen. */
     enum Tile { YOUTUBE, VIDEOS, IMAGES, SETTINGS }
@@ -39,6 +39,7 @@ final class ScreenUi {
     private static int plane, uMin, uMax, vMin, vMax;
     private static BlockPos anchor = BlockPos.ZERO;
     private static boolean pausedByUi;
+    private static long lastActive;
     private static double hoverX = -1, hoverY = -1;
 
     private ScreenUi() {}
@@ -60,34 +61,42 @@ final class ScreenUi {
 
     // ---- layout (shared by drawing and clicking) ----
 
+    /** Margin of the player overlay and the progress bar geometry (shared by drawing and clicking). */
+    static final float M = 8f, BAR_Y = 162f;
+
     static List<Btn> layout(float cw) {
         List<Btn> list = new ArrayList<>();
-        float m = cw * 0.07f;
-        float inner = cw - 2 * m;
-        float g = 6f;
-        float h = 22f;
-        float y = 46f;
-
-        float w3 = (inner - 2 * g) / 3f;
-        boolean paused = ClientPlayback.isPaused();
-        list.add(new Btn(Action.CONTINUE, paused ? "Continue" : "Close", m, y, w3, h));
-        list.add(new Btn(Action.STOP, "Stop", m + w3 + g, y, w3, h));
-        list.add(new Btn(Action.LOOP, ScreenGui.lastLoop ? "Loop: ON" : "Loop: OFF", m + 2 * (w3 + g), y, w3, h));
-
-        y += h + g;
-        float w2 = (inner - g) / 2f;
-        list.add(new Btn(Action.FIT, ScreenContent.fill() ? "Fit: Fill" : "Fit: Aspect", m, y, w2, h));
-        list.add(new Btn(Action.SOUND, ScreenContent.sound() ? "Sound: ON" : "Sound: OFF", m + w2 + g, y, w2, h));
-
-        y += h + g;
-        float side = 40f;
-        list.add(new Btn(Action.VOL_DOWN, "-", m, y, side, h));
-        list.add(new Btn(Action.NONE, "Volume " + Math.round(ScreenContent.volume() * 100) + "%", m + side + g, y, inner - 2 * side - 2 * g, h));
-        list.add(new Btn(Action.VOL_UP, "+", m + inner - side, y, side, h));
-
-        y += h + g;
-        list.add(new Btn(Action.FILES, "Apps / Link / Files", m, y, inner, h));
+        boolean still = ClientPlayback.isStill();
+        boolean video = !still && ClientPlayback.active();
+        // top row: settings, apps, close
+        list.add(new Btn(Action.SETTINGS, "Settings", M, 6f, 48f, 16f));
+        list.add(new Btn(Action.FILES, "Apps", M + 52f, 6f, 32f, 16f));
+        list.add(new Btn(Action.CLOSE, "X", cw - M - 16f, 6f, 16f, 16f));
+        // centre: back / play-pause / forward
+        if (video) {
+            list.add(new Btn(Action.BACK, "-10", cw / 2f - 72f, 72f, 36f, 36f));
+            list.add(new Btn(Action.PLAY_PAUSE, "", cw / 2f - 22f, 68f, 44f, 44f));
+            list.add(new Btn(Action.FWD, "+10", cw / 2f + 36f, 72f, 36f, 36f));
+        }
+        // control row
+        float x = M, y = 122f, h = 14f, g = 4f;
+        list.add(new Btn(Action.VOL_DOWN, "Vol-", x, y, 26f, h)); x += 26f + g;
+        list.add(new Btn(Action.VOL_UP, "Vol+", x, y, 26f, h)); x += 26f + g;
+        list.add(new Btn(Action.SOUND, ScreenContent.sound() ? "Snd ON" : "Snd OFF", x, y, 40f, h)); x += 40f + g;
+        list.add(new Btn(Action.LOOP, ScreenGui.lastLoop ? "Loop ON" : "Loop OFF", x, y, 44f, h)); x += 44f + g;
+        list.add(new Btn(Action.FIT, ScreenContent.fill() ? "Fill" : "Fit", x, y, 28f, h)); x += 28f + g;
+        list.add(new Btn(Action.STOP, "Stop", x, y, 28f, h));
+        // progress bar (only when the length is known)
+        if (video && ClientPlayback.duration() > 0) {
+            list.add(new Btn(Action.SEEK, "", M, BAR_Y - 6f, cw - 2 * M, 16f));
+        }
         return list;
+    }
+
+    static String clock(double seconds) {
+        int t = (int) Math.max(0, seconds);
+        int h = t / 3600, m = (t / 60) % 60, sec = t % 60;
+        return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) : String.format(Locale.ROOT, "%d:%02d", m, sec);
     }
 
     /** True when the whole screen is big enough (and powered) for the on-screen menu and the home screen. */
@@ -200,7 +209,8 @@ final class ScreenUi {
         }
         if (hit.getDirection() != f) return;
         double[] c = canvasPoint(pos, f, hit.getLocation(), r);
-        handle(hitTest(c[0], c[1], r));
+        lastActive = System.currentTimeMillis();
+        handle(hitTest(c[0], c[1], r), c[0], canvasWidth(r));
     }
 
     private static boolean hinted;
@@ -269,10 +279,7 @@ final class ScreenUi {
         vMax = r.vMax;
         anchor = pos;
         pausedByUi = false;
-        if (ClientPlayback.canPause() && !ClientPlayback.isPaused()) {
-            ClientPlayback.pause();
-            pausedByUi = true;
-        }
+        lastActive = System.currentTimeMillis();
     }
 
     static void close() {
@@ -285,20 +292,37 @@ final class ScreenUi {
         }
     }
 
-    private static void handle(Action action) {
+    private static void handle(Action action, double cx, float cw) {
         if (action != Action.NONE) ScreenEffects.click(1.0f);
         switch (action) {
-            case CONTINUE -> close();
+            case CLOSE -> close();
+            case PLAY_PAUSE -> ClientPlayback.togglePause();
+            case BACK -> ClientPlayback.seekBy(-10.0);
+            case FWD -> ClientPlayback.seekBy(10.0);
+            case SEEK -> {
+                double frac = Math.max(0.0, Math.min(1.0, (cx - M) / (cw - 2 * M)));
+                ClientPlayback.seekTo(frac * ClientPlayback.duration());
+            }
             case STOP -> {
                 pausedByUi = false;
                 ClientPlayback.stop();
                 ClientAccess.toast("Stopped");
             }
-            case LOOP -> ScreenGui.lastLoop = !ScreenGui.lastLoop;
+            case LOOP -> {
+                ScreenGui.lastLoop = !ScreenGui.lastLoop;
+                ClientPlayback.setLoop(ScreenGui.lastLoop);
+            }
             case FIT -> ScreenContent.setFill(!ScreenContent.fill());
             case VOL_DOWN -> ScreenContent.setVolume(Math.round(ScreenContent.volume() * 10) / 10f - 0.1f);
             case VOL_UP -> ScreenContent.setVolume(Math.round(ScreenContent.volume() * 10) / 10f + 0.1f);
-            case SOUND -> ScreenContent.setSound(!ScreenContent.sound());
+            case SOUND -> {
+                ScreenContent.setSound(!ScreenContent.sound());
+                if (ScreenContent.sound()) ClientPlayback.soundTurnedOn();
+            }
+            case SETTINGS -> {
+                close();
+                ClientGui.openScreenControls("SETTINGS");
+            }
             case FILES -> {
                 close();
                 ClientGui.openScreenControls();
@@ -328,9 +352,12 @@ final class ScreenUi {
                     double[] c = canvasPoint(bhr.getBlockPos(), facing, bhr.getLocation(), r2);
                     hoverX = c[0];
                     hoverY = c[1];
+                    lastActive = System.currentTimeMillis();
                 }
             }
         }
+        // like YouTube: the controls fade away when nobody is pointing at the screen
+        if (hoverX < 0 && ClientPlayback.active() && System.currentTimeMillis() - lastActive > 5000L) close();
     }
 
     static String shortSource(int maxChars) {

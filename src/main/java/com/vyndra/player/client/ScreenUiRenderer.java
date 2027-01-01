@@ -56,16 +56,52 @@ final class ScreenUiRenderer {
         PoseStack.Pose pose = poseStack.last();
         VertexConsumer vc = buffers.getBuffer(RenderType.text(WHITE));
 
-        // dim the picture, then a title bar
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, ch, 0xB0000000, 0.001f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 36, 0xCC1B1B2E, 0.0015f);
+        boolean video = ClientPlayback.active() && !ClientPlayback.isStill();
+        double dur = ClientPlayback.duration();
+        double pos = ClientPlayback.positionSeconds();
+        boolean paused = ClientPlayback.isPaused();
+
+        // light dim everywhere, darker bands at the top and bottom (like the YouTube player)
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, ch, 0x38000000, 0.001f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 30, 0xA0000000, 0.0015f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 116, cw, ch - 116, 0xA0000000, 0.0015f);
 
         double hx = ScreenUi.hoverX(), hy = ScreenUi.hoverY();
-        for (ScreenUi.Btn b : ScreenUi.layout(cw)) {
-            boolean clickable = b.action() != ScreenUi.Action.NONE;
-            boolean hover = clickable && hx >= b.x() && hx <= b.x() + b.w() && hy >= b.y() && hy <= b.y() + b.h();
-            int color = !clickable ? 0xCC20202A : hover ? 0xE05068C8 : 0xDD34344A;
+        java.util.List<ScreenUi.Btn> buttons = ScreenUi.layout(cw);
+        for (ScreenUi.Btn b : buttons) {
+            if (b.action() == ScreenUi.Action.SEEK) continue;
+            boolean hover = hx >= b.x() && hx <= b.x() + b.w() && hy >= b.y() && hy <= b.y() + b.h();
+            boolean big = b.action() == ScreenUi.Action.PLAY_PAUSE;
+            int color = hover ? 0xE05068C8 : big ? 0xB0000000 : 0xA034344A;
             quad(vc, pose, ox, oy, oz, right, up, facing, k, b.x(), b.y(), b.w(), b.h(), color, 0.002f);
+            if (big) {
+                float cx = b.x() + b.w() / 2f, cy = b.y() + b.h() / 2f;
+                if (paused) { // play triangle
+                    for (int i = 0; i < 8; i++) {
+                        float hh = 18f - i * 2.2f;
+                        quad(vc, pose, ox, oy, oz, right, up, facing, k, cx - 7f + i * 2f, cy - hh / 2f, 2f, hh, 0xFFFFFFFF, 0.0025f);
+                    }
+                } else { // pause bars
+                    quad(vc, pose, ox, oy, oz, right, up, facing, k, cx - 7f, cy - 9f, 5f, 18f, 0xFFFFFFFF, 0.0025f);
+                    quad(vc, pose, ox, oy, oz, right, up, facing, k, cx + 2f, cy - 9f, 5f, 18f, 0xFFFFFFFF, 0.0025f);
+                }
+            }
+        }
+
+        // progress bar
+        float bx = ScreenUi.M, bw = cw - 2 * ScreenUi.M;
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, ScreenUi.BAR_Y, bw, 3f, 0xA0FFFFFF, 0.002f);
+        if (video && dur > 0) {
+            float frac = (float) Math.max(0.0, Math.min(1.0, pos / dur));
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, ScreenUi.BAR_Y, bw * frac, 3f, 0xFFFF0000, 0.0025f);
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx + bw * frac - 4f, ScreenUi.BAR_Y - 2.5f, 8f, 8f, 0xFFFF2020, 0.003f);
+            // preview marker where the pointer is on the bar
+            if (hy >= ScreenUi.BAR_Y - 6 && hy <= ScreenUi.BAR_Y + 10 && hx >= bx && hx <= bx + bw) {
+                quad(vc, pose, ox, oy, oz, right, up, facing, k, (float) hx - 1f, ScreenUi.BAR_Y - 3f, 2f, 9f, 0xFFFFFFFF, 0.0028f);
+            }
+        } else if (video) {
+            // length unknown: a thin moving marker instead of a bar
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, ScreenUi.BAR_Y, bw * 0.02f, 3f, 0xFFFF0000, 0.0025f);
         }
 
         // text: x right, y down (like a sign), z toward the viewer
@@ -74,16 +110,28 @@ final class ScreenUiRenderer {
                 right.getStepX() * k, right.getStepY() * k, right.getStepZ() * k, 0f,
                 -up.getStepX() * k, -up.getStepY() * k, -up.getStepZ() * k, 0f,
                 facing.getStepX() * k, facing.getStepY() * k, facing.getStepZ() * k, 0f,
-                ox + facing.getStepX() * 0.003f * ScreenRenderer.depthScale, oy + facing.getStepY() * 0.003f * ScreenRenderer.depthScale,
-                oz + facing.getStepZ() * 0.003f * ScreenRenderer.depthScale, 1f);
+                ox + facing.getStepX() * 0.0035f * ScreenRenderer.depthScale, oy + facing.getStepY() * 0.0035f * ScreenRenderer.depthScale,
+                oz + facing.getStepZ() * 0.0035f * ScreenRenderer.depthScale, 1f);
         poseStack.pushPose();
         poseStack.mulPose(m);
         Matrix4f pm = poseStack.last().pose();
-        text(font, be.title(), cw / 2f, 8f, 0xFFFFFFFF, pm, buffers, true);
-        String line = ScreenUi.status() + "  -  " + ScreenUi.shortSource((int) (cw / 6f) - 14);
-        text(font, line, cw / 2f, 22f, 0xFFA8D8A8, pm, buffers, true);
-        for (ScreenUi.Btn b : ScreenUi.layout(cw)) {
+        for (ScreenUi.Btn b : buttons) {
+            if (b.label().isEmpty()) continue;
             text(font, b.label(), b.x() + b.w() / 2f, b.y() + (b.h() - 8f) / 2f + 1f, 0xFFFFFFFF, pm, buffers, true);
+        }
+        // title (the file / link) and channel (= the screen owner), right aligned like the YouTube player
+        int maxChars = Math.max(8, (int) ((cw - 2 * ScreenUi.M - 112f) / 6f));
+        String title = ScreenUi.shortSource(maxChars);
+        String owner = be.ownerName().isEmpty() ? "VYNDRA" : be.ownerName();
+        float rightEdge = cw - ScreenUi.M - 22f;
+        text(font, title, rightEdge - font.width(title), 6f, 0xFFFFFFFF, pm, buffers, false);
+        text(font, owner, rightEdge - font.width(owner), 17f, 0xFFB8C0E0, pm, buffers, false);
+        if (video) {
+            String time = ScreenUi.clock(pos) + (dur > 0 ? " / " + ScreenUi.clock(dur) : "");
+            text(font, time, ScreenUi.M, 146f, 0xFFFFFFFF, pm, buffers, false);
+            text(font, paused ? "Paused" : "Playing", cw - ScreenUi.M - font.width(paused ? "Paused" : "Playing"), 146f, 0xFFA8D8A8, pm, buffers, false);
+        } else {
+            text(font, ScreenUi.status(), ScreenUi.M, 146f, 0xFFA8D8A8, pm, buffers, false);
         }
         poseStack.popPose();
     }

@@ -31,6 +31,8 @@ public final class ScreenBuilder {
 
     public static void handle(ServerPlayer player, ScreenBuildPayload p) {
         if (!(player.level() instanceof ServerLevel level)) return;
+        // adventure and spectator players may not change blocks, not even through these tools
+        if (player.isSpectator() || !player.getAbilities().mayBuild) return;
         switch (p.op()) {
             case OP_BUILD -> build(player, level, p);
             case OP_RESIZE -> change(player, level, p, false);
@@ -227,6 +229,12 @@ public final class ScreenBuilder {
         }
 
         if (remove) {
+            for (BlockPos cell : old) {
+                if (!level.mayInteract(player, cell)) {
+                    say(player, "This area is protected.");
+                    return;
+                }
+            }
             for (BlockPos cell : old) level.destroyBlock(cell, false);
             if (!free(player)) give(player, old.size());
             ScreenGroups.invalidate();
@@ -253,7 +261,13 @@ public final class ScreenBuilder {
                 boolean inOld = u >= p.uMin() && u <= p.uMax() && v >= p.vMin() && v <= p.vMax();
                 boolean inNew = u >= nuMin && u <= nuMax && v >= nvMin && v <= nvMax;
                 BlockPos cell = pos.relative(right, u - u0).relative(up, v - v0);
-                if (inOld && !inNew) drop.add(cell);
+                if (inOld && !inNew) {
+                    if (!level.mayInteract(player, cell)) {
+                        say(player, "This area is protected.");
+                        return;
+                    }
+                    drop.add(cell);
+                }
                 if (!inOld && inNew) {
                     if (!canPlaceAt(level, player, cell, facing)) {
                         say(player, "Something is in the way at " + cell.getX() + " " + cell.getY() + " " + cell.getZ() + ".");

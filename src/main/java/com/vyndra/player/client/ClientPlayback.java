@@ -114,6 +114,10 @@ public final class ClientPlayback {
             }
         }
         startedAt = System.currentTimeMillis();
+        if (!trimmed.equals(durationSource)) {
+            durationSource = trimmed;
+            knownDuration = 0.0;
+        }
         if (trimmed.equalsIgnoreCase("pattern")) {
             ScreenContent.setMode(ScreenContent.Mode.PATTERN);
             return;
@@ -171,7 +175,22 @@ public final class ClientPlayback {
     public static void resume() {
         if (!paused) return;
         paused = false;
+        boolean shared = sharedContent;
         play(pausedSource, pausedLoop, pausedFromServer, pausedPosition);
+        sharedContent = shared;
+    }
+
+    /** The Loop button also changes the video that is already playing. */
+    public static void setLoop(boolean loop) {
+        Session s = session;
+        if (s != null) s.loop = loop;
+        pausedLoop = loop;
+    }
+
+    /** Sound switched on while a video plays without an audio process: restart at the same second. */
+    public static void soundTurnedOn() {
+        Session s = session;
+        if (s != null && !s.image && !paused && s.audio == null && s.iterationFrames > 0) seekTo(positionSeconds());
     }
 
     public static float aspect() {
@@ -264,6 +283,102 @@ public final class ClientPlayback {
 
     static void forgetFfmpeg() { cachedFfmpeg = null; }
 
+    // ---- progress, seeking (the on-screen player bar) ----
+
+    private static volatile double knownDuration;
+    private static volatile String durationSource = "";
+    private static Boolean httpOk, httpsOk;
+
+    /** Length of the current video in seconds, or 0 when unknown. */
+    public static double duration() { return knownDuration; }
+
+    public static double positionSeconds() {
+        if (paused) return pausedPosition;
+        Session s = session;
+        return s == null ? 0.0 : s.position();
+    }
+
+    /** A video or picture is on the screens (playing or paused). */
+    public static boolean active() { return session != null || paused; }
+
+    public static boolean isStill() {
+        Session s = session;
+        return s != null && s.image;
+    }
+
+    public static void togglePause() {
+        if (paused) resume();
+        else pause();
+    }
+
+    public static void seekTo(double seconds) {
+        double max = knownDuration > 2 ? knownDuration - 1 : Double.MAX_VALUE;
+        double t = Math.max(0.0, Math.min(max, seconds));
+        boolean shared = sharedContent;
+        if (paused) {
+            paused = false;
+            play(pausedSource, pausedLoop, pausedFromServer, t);
+            sharedContent = shared;
+            return;
+        }
+        Session s = session;
+        if (s == null || s.image) return;
+        play(s.source, s.loop, s.fromServer, t);
+        sharedContent = shared;
+    }
+
+    public static void seekBy(double delta) { seekTo(positionSeconds() + delta); }
+
+    private static boolean networkOk(String[] ffmpeg, String url) {
+        boolean https = url.toLowerCase(Locale.ROOT).startsWith("https");
+        synchronized (ClientPlayback.class) {
+            Boolean known = https ? httpsOk : httpOk;
+            if (known != null) return known;
+        }
+        boolean ok = FfmpegDiagnostics.supportsNetwork(ffmpeg[0], ffmpeg[1], https);
+        synchronized (ClientPlayback.class) {
+            if (https) httpsOk = ok; else httpOk = ok;
+        }
+        return ok;
+    }
+
+    private static final java.util.regex.Pattern DURATION =
+            java.util.regex.Pattern.compile("Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)");
+
+    /** Asks FFmpeg for the video length in the background (it prints it when opening a file without an output). */
+    private static void probeDuration(String ffmpeg, String libDir, String input, String forSource) {
+        Thread t = new Thread(() -> {
+            try {
+                boolean net = input.toLowerCase(Locale.ROOT).startsWith("http");
+                List<String> cmd = new ArrayList<>(List.of(ffmpeg, "-hide_banner", "-nostdin",
+                        "-protocol_whitelist", net ? "http,https,tcp,tls,crypto,file" : "file", "-i", input));
+                ProcessBuilder builder = new ProcessBuilder(cmd);
+                prepareEnvironment(builder.environment(), libDir);
+                builder.redirectErrorStream(true);
+                Process p = builder.start();
+                java.util.concurrent.CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(p::destroyForcibly);
+                double found = 0.0;
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        java.util.regex.Matcher m = DURATION.matcher(line);
+                        if (m.find()) {
+                            found = Integer.parseInt(m.group(1)) * 3600.0 + Integer.parseInt(m.group(2)) * 60.0
+                                    + Double.parseDouble(m.group(3));
+                            break;
+                        }
+                    }
+                }
+                p.destroyForcibly();
+                if (found > 0 && forSource.equals(durationSource)) knownDuration = found;
+            } catch (Exception ignored) {
+                // unknown length: the bar just shows the time
+            }
+        }, "vyndra-duration-probe");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private static void chat(String text) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> {
@@ -275,7 +390,7 @@ public final class ClientPlayback {
 
     private static final class Session {
         final String source;
-        final boolean loop;
+        volatile boolean loop;
         final Object lock = new Object();
         final int w = width;
         final int h = height;
@@ -347,22 +462,28 @@ public final class ClientPlayback {
                 String streamUrl = null;
                 Path streamTarget = null;
                 String soundFile = null; // a separate sound file (YouTube gives picture and sound apart)
+                String directLink = null; // set when FFmpeg reads the link itself
                 if (YouTubeResolver.isYouTube(resolved)) {
                     // YouTube page link: ask for the direct files once, keep cached copies under the page link
                     String page = resolved;
-                    Path cachedVideo = cacheTarget(page);
-                    Path cachedAudio = cacheTarget(page + "&vyndra=audio");
-                    if (isUsableCache(cachedVideo)) {
-                        resolved = cachedVideo.toString();
-                        if (isUsableCache(cachedAudio)) soundFile = cachedAudio.toString();
+                    Path whole = cacheTarget(page); // one file with picture and sound
+                    Path picture = cacheTarget(page + "&vyndra=picture");
+                    Path sound = cacheTarget(page + "&vyndra=audio");
+                    if (isUsableCache(picture) && isUsableCache(sound)) {
+                        resolved = picture.toString();
+                        soundFile = sound.toString();
+                    } else if (isUsableCache(whole)) {
+                        resolved = whole.toString();
                     } else {
                         chat("[VYNDRA] Opening the YouTube link (experimental)...");
                         YouTubeResolver.Result found = YouTubeResolver.resolve(page);
                         if (stopped) return;
                         chat("[VYNDRA] Downloading the YouTube video...");
-                        resolved = download(found.video(), cachedVideo);
-                        if (found.audio() != null && ScreenContent.sound()) {
-                            soundFile = download(found.audio(), cachedAudio);
+                        if (found.audio() != null) {
+                            soundFile = download(found.audio(), sound);
+                            resolved = download(found.video(), picture);
+                        } else {
+                            resolved = download(found.video(), whole);
                         }
                     }
                 } else if (lowerResolved.startsWith("http://") || lowerResolved.startsWith("https://")) {
@@ -370,6 +491,10 @@ public final class ClientPlayback {
                     Path cached = cacheTarget(resolved);
                     if (isUsableCache(cached)) {
                         resolved = cached.toString();
+                    } else if (!image && ClientConfig.streamDirect() && networkOk(ffmpeg, resolved)) {
+                        // live playback: FFmpeg reads the link itself (no download, no size limit, seeking works)
+                        directLink = resolved;
+                        resolved = checkDirect(resolved);
                     } else if (image || ScreenContent.sound()) {
                         // pictures are small, and sound needs a real file: download first (cached for next time)
                         resolved = download(resolved);
@@ -382,6 +507,7 @@ public final class ClientPlayback {
                 String inputSpec = streaming ? "pipe:0" : resolved;
                 boolean firstPass = true;
                 String localFile = streaming ? null : resolved;
+                if (!streaming && !image) probeDuration(ffmpeg[0], ffmpeg[1], resolved, source);
 
                 while (true) {
                     if (streaming && Files.isRegularFile(streamTarget)) {
@@ -413,6 +539,7 @@ public final class ClientPlayback {
                     if (!image && localFile != null && ScreenContent.sound()) {
                         audio = new AudioPlayer(ffmpeg[0], ffmpeg[1], soundFile != null ? soundFile : localFile, seek);
                         audio.start();
+                        if (stopped) audio.stop();
                     }
                     if (streaming) {
                         final java.net.HttpURLConnection conn = connection;
@@ -463,6 +590,16 @@ public final class ClientPlayback {
                         chat("[VYNDRA] This file cannot be streamed, downloading it first...");
                         String file = download(streamUrl);
                         streaming = false;
+                        inputSpec = file;
+                        localFile = file;
+                        firstPass = true;
+                        continue;
+                    }
+                    if (frames == 0 && directLink != null && (seek == 0 || seek < knownDuration - 2)) {
+                        // this FFmpeg or this server cannot play it live: use the download way instead
+                        chat("[VYNDRA] Live playback failed, downloading the video first...");
+                        String file = download(directLink);
+                        directLink = null;
                         inputSpec = file;
                         localFile = file;
                         firstPass = true;
@@ -528,6 +665,20 @@ public final class ClientPlayback {
         }
 
         private static java.net.HttpURLConnection openConnection(String url, String range) throws Exception {
+            return openConnection(url, range, true);
+        }
+
+        /** Checks that a link is a real media file (not a web page) and returns its final address after redirects. */
+        private static String checkDirect(String url) throws Exception {
+            java.net.HttpURLConnection c = openConnection(url, "bytes=0-0", false);
+            try {
+                return c.getURL().toString();
+            } finally {
+                c.disconnect();
+            }
+        }
+
+        private static java.net.HttpURLConnection openConnection(String url, String range, boolean limitSize) throws Exception {
             java.net.HttpURLConnection connection = null;
             String current = url;
             for (int hops = 0; hops < 6; hops++) {
@@ -539,7 +690,7 @@ public final class ClientPlayback {
                 connection.setInstanceFollowRedirects(false); // followed by hand so http -> https works
                 connection.setConnectTimeout(15000);
                 connection.setReadTimeout(30000);
-                connection.setRequestProperty("User-Agent", url.contains("googlevideo.com") ? YouTubeResolver.ANDROID_VR_AGENT : "Mozilla/5.0 VYNDRA-Cinema");
+                connection.setRequestProperty("User-Agent", url.contains("googlevideo.com") ? YouTubeResolver.agent() : "Mozilla/5.0 VYNDRA-Cinema");
                 if (range != null) connection.setRequestProperty("Range", range);
                 int code;
                 try {
@@ -571,7 +722,7 @@ public final class ClientPlayback {
                             + "mp4/webm file (or a YouTube link), or put the video in vyndra_video/videos.");
                 }
                 long size = connection.getContentLengthLong();
-                if (size > ClientConfig.maxDownloadBytes()) {
+                if (limitSize && size > ClientConfig.maxDownloadBytes()) {
                     connection.disconnect();
                     throw new IllegalArgumentException("Video is too big: " + (size / 1048576L) + " MB (limit "
                             + ClientConfig.maxDownloadMb() + " MB). Raise maxDownloadMB in config/vyndra_cinema.properties.");
@@ -583,7 +734,7 @@ public final class ClientPlayback {
 
         /** Streaming: Java reads the link and pushes the bytes into FFmpeg's stdin while also saving a cache copy. */
         private void feed(Process p, java.net.HttpURLConnection connection, Path target) {
-            Path part = target.resolveSibling(target.getFileName() + ".part");
+            Path part = target.resolveSibling(target.getFileName() + "." + System.nanoTime() + ".part");
             boolean complete = false;
             try (InputStream body = connection.getInputStream();
                  java.io.OutputStream sink = p.getOutputStream();
@@ -630,7 +781,7 @@ public final class ClientPlayback {
 
         /** YouTube's servers only answer reliably to ranged requests: fetch the file in pieces of about 9 MB. */
         private void downloadInChunks(String url, Path target) throws Exception {
-            Path part = target.resolveSibling(target.getFileName() + ".part");
+            Path part = target.resolveSibling(target.getFileName() + "." + System.nanoTime() + ".part");
             long limit = ClientConfig.maxDownloadBytes();
             long chunk = 9L * 1024 * 1024;
             long start = 0;
@@ -680,9 +831,9 @@ public final class ClientPlayback {
                 Files.deleteIfExists(part);
                 throw new IllegalArgumentException("stopped");
             }
-            if (Files.size(part) == 0) {
+            if (Files.size(part) == 0 || (total != Long.MAX_VALUE && start < total)) {
                 Files.deleteIfExists(part);
-                throw new IllegalArgumentException("Download failed: empty file.");
+                throw new IllegalArgumentException("Download failed: the file is incomplete, try again.");
             }
             Files.move(part, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         }
@@ -701,6 +852,9 @@ public final class ClientPlayback {
                     Files.deleteIfExists(file);
                     return false;
                 }
+                try {
+                    Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
+                } catch (IOException ignored) { }
                 return true;
             } catch (IOException unreadable) {
                 return false;
@@ -719,7 +873,7 @@ public final class ClientPlayback {
             Path dir = target.getParent();
             String name = target.getFileName().toString();
             long limit = ClientConfig.maxDownloadBytes();
-            Path part = dir.resolve(name + ".part");
+            Path part = dir.resolve(name + "." + System.nanoTime() + ".part");
             try (InputStream body = connection.getInputStream(); java.io.OutputStream out = Files.newOutputStream(part)) {
                 download = body;
                 byte[] buffer = new byte[65536];
@@ -730,6 +884,13 @@ public final class ClientPlayback {
                     total += n;
                     if (total > limit) throw new IllegalArgumentException("Video is too big (over " + ClientConfig.maxDownloadMb() + " MB). Raise maxDownloadMB in config/vyndra_cinema.properties.");
                 }
+                long expected = connection.getContentLengthLong();
+                if (!stopped && expected > 0 && total < expected) {
+                    throw new IllegalArgumentException("Download failed: the connection was cut, try again.");
+                }
+            } catch (Throwable error) {
+                Files.deleteIfExists(part);
+                throw error;
             } finally {
                 download = null;
                 connection.disconnect();
@@ -765,6 +926,8 @@ public final class ClientPlayback {
                 for (Path f : kept) total += Files.size(f);
                 for (Path f : kept) { // oldest first until the cache fits
                     if (total <= ClientConfig.cacheMaxBytes()) break;
+                    if (f.toString().endsWith(".part")
+                            && System.currentTimeMillis() - Files.getLastModifiedTime(f).toMillis() < 3600_000L) continue;
                     long size = Files.size(f);
                     Files.deleteIfExists(f);
                     total -= size;
