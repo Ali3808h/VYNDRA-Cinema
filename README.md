@@ -255,3 +255,7 @@ Sound now comes from the nearest powered screen you can hear: it gets quieter wi
 ## 1.4.0 — C15: YouTube results on the screen
 - Search is typed in a small box; results (with thumbnails) appear ON the smart-TV screen with scrolling.
 - Home button on the results page and on the player top bar to leave YouTube.
+
+## 1.5.0 — C16: YouTube signature and speed decoding
+- Reads the player id from the watch page and solves protected links and the n speed parameter with the decoder service api.pipepipe.dev (sends the player id and the puzzle values to it).
+- Falls back to the old behaviour when decoding fails.

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '1.4.0-c15-youtube-screen'
+version = '1.5.0-c16-yt-decoder'
 
 base {
     archivesName = 'vyndra_player'
