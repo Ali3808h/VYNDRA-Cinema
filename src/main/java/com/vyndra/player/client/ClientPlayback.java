@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * Client-side video playback: FFmpeg runs as an external process, decodes to raw RGBA frames on a pipe,
  * and the latest frame is uploaded into one DynamicTexture that every screen panel draws from.
- * Stage B: picture only (no audio yet).
+ * The sound is the master clock, so picture and sound stay together.
  */
 public final class ClientPlayback {
     private static final int DEF_W = clampEven(Integer.getInteger("vyndra.video.width", 854), 160, 1920);
@@ -114,6 +114,7 @@ public final class ClientPlayback {
             }
         }
         startedAt = System.currentTimeMillis();
+        title = "";
         if (!trimmed.equals(durationSource)) {
             durationSource = trimmed;
             knownDuration = 0.0;
@@ -155,6 +156,18 @@ public final class ClientPlayback {
     private static boolean pausedLoop;
     private static boolean pausedFromServer;
     private static double pausedPosition;
+    private static long pausedAt;
+
+    private static volatile String title = "";
+
+    /** The YouTube title of what plays, or "". */
+    static String title() { return session == null ? "" : title; }
+
+    /** true while a video was asked for but its first picture has not arrived. */
+    static boolean loading() {
+        Session s = session;
+        return s != null && !s.image && !s.shown;
+    }
 
     public static boolean isPaused() { return paused; }
 
@@ -173,18 +186,20 @@ public final class ClientPlayback {
         pausedLoop = s.loop;
         pausedFromServer = s.fromServer;
         pausedPosition = s.position();
-        session = null;
-        s.stopped = true;
-        Thread killer = new Thread(s::stop, "vyndra-video-stop");
-        killer.setDaemon(true);
-        killer.start();
-        paused = true; // mode stays VIDEO so the last frame remains visible
+        pausedAt = System.currentTimeMillis();
+        paused = true;
+        s.setPaused(true); // everything stays open, so resume is instant
     }
 
     public static void resume() {
         if (!paused) return;
         paused = false;
-        boolean shared = sharedContent;
+        Session s = session;
+        if (s != null && !s.stopped && System.currentTimeMillis() - pausedAt < 60_000L) {
+            s.setPaused(false);
+            return;
+        }
+        boolean shared = sharedContent; // after a long pause the connection may be dead: reopen
         play(pausedSource, pausedLoop, pausedFromServer, pausedPosition);
         sharedContent = shared;
     }
@@ -300,10 +315,17 @@ public final class ClientPlayback {
 
     private static YouTubeResolver.Result youtube(String page) throws Exception {
         Resolved known = youtubeLinks.get(page);
-        if (known != null && System.currentTimeMillis() - known.at() < 30 * 60_000L) return known.result();
-        chat("[VYNDRA] Opening the YouTube link (experimental)...");
-        YouTubeResolver.Result found = YouTubeResolver.resolve(page);
-        youtubeLinks.put(page, new Resolved(found, System.currentTimeMillis()));
+        YouTubeResolver.Result found;
+        if (known != null && System.currentTimeMillis() - known.at() < 30 * 60_000L) {
+            found = known.result();
+        } else {
+            found = YouTubeResolver.resolve(page);
+            youtubeLinks.put(page, new Resolved(found, System.currentTimeMillis()));
+        }
+        if (page.equals(durationSource)) {
+            title = found.title();
+            if (found.seconds() > 0) knownDuration = found.seconds();
+        }
         return found;
     }
 
@@ -436,6 +458,43 @@ public final class ClientPlayback {
         volatile long iterationFrames;
         volatile double baseOffset;
         volatile AudioPlayer audio;
+        volatile boolean shown, held;
+        private volatile double clockBase;
+        private volatile long clockNanos;
+
+        void setPaused(boolean value) {
+            held = value;
+            clockNanos = System.nanoTime();
+            AudioPlayer a = audio;
+            if (a != null) a.setPaused(value);
+        }
+
+        /** Seconds since this pass started: follows the sound, or the system clock when there is none. */
+        private double clock() {
+            AudioPlayer a = audio;
+            double heard = a == null ? -1 : a.clock();
+            if (heard >= 0) {
+                clockBase = heard;
+                clockNanos = System.nanoTime();
+                return heard;
+            }
+            if (held) {
+                clockNanos = System.nanoTime();
+                return clockBase;
+            }
+            return clockBase + (System.nanoTime() - clockNanos) / 1e9;
+        }
+
+        /** Before the first picture: wait for the sound to be ready, then start both together. */
+        private void startTogether() throws InterruptedException {
+            AudioPlayer a = audio;
+            long limit = System.currentTimeMillis() + 10_000L;
+            while (!stopped && a != null && !a.ready() && System.currentTimeMillis() < limit) Thread.sleep(10);
+            while (!stopped && held) Thread.sleep(20);
+            clockBase = 0;
+            clockNanos = System.nanoTime();
+            if (a != null) a.release();
+        }
 
         Session(String source, boolean loop, boolean fromServer, double startAt) {
             this.image = isImage(source);
@@ -492,6 +551,9 @@ public final class ClientPlayback {
                 String soundFile = null; // a separate sound file (YouTube gives picture and sound apart)
                 String directLink = null; // set when FFmpeg reads the link itself
                 String youtubePage = null;
+                boolean liveStream = false;
+                int reconnects = 0;
+                double resumeAt = -1;
                 agent = null;
                 if (YouTubeResolver.isYouTube(resolved)) {
                     // YouTube page link: ask for the direct files once, keep cached copies under the page link
@@ -508,11 +570,16 @@ public final class ClientPlayback {
                         youtubePage = page;
                         YouTubeResolver.Result found = youtube(page);
                         if (stopped) return;
-                        if (ClientConfig.streamDirect() && !liveFailed.contains(page)) {
-                            // live: FFmpeg reads YouTube's files itself, introducing itself like the app that asked for them
+                        if (found.live()) {
+                            liveStream = true;
                             agent = YouTubeResolver.agent();
                             resolved = found.video();
-                            soundFile = found.audio();
+                        } else if (ClientConfig.streamDirect() && !liveFailed.contains(page)
+                                && networkOk(ffmpeg, "http://127.0.0.1/")) {
+                            // live: FFmpeg reads YouTube's files itself, introducing itself like the app that asked for them
+                            agent = YouTubeResolver.agent();
+                            resolved = StreamProxy.register(found.video(), agent);
+                            soundFile = found.audio() == null ? null : StreamProxy.register(found.audio(), agent);
                             directLink = found.video();
                         } else {
                             chat("[VYNDRA] Downloading the YouTube video...");
@@ -542,7 +609,7 @@ public final class ClientPlayback {
                 String inputSpec = streaming ? "pipe:0" : resolved;
                 boolean firstPass = true;
                 String localFile = streaming ? null : resolved;
-                if (!streaming && !image && knownDuration <= 0) probeDuration(ffmpeg[0], ffmpeg[1], resolved, source, agent);
+                if (!streaming && !image && !liveStream && knownDuration <= 0) probeDuration(ffmpeg[0], ffmpeg[1], resolved, source, agent);
 
                 while (true) {
                     if (streaming && Files.isRegularFile(streamTarget)) {
@@ -551,7 +618,8 @@ public final class ClientPlayback {
                         inputSpec = streamTarget.toString();
                         localFile = inputSpec;
                     }
-                    double seek = firstPass ? startAt : 0.0;
+                    double seek = resumeAt >= 0 ? resumeAt : firstPass && !liveStream ? startAt : 0.0;
+                    resumeAt = -1;
                     baseOffset = seek;
                     iterationFrames = 0;
                     List<String> command = buildCommand(ffmpeg[0], inputSpec, w, h, image, streaming ? 0.0 : seek, agent);
@@ -573,6 +641,7 @@ public final class ClientPlayback {
                     }
                     if (!image && localFile != null && ScreenContent.sound()) {
                         audio = new AudioPlayer(ffmpeg[0], ffmpeg[1], soundFile != null ? soundFile : localFile, seek, agent);
+                        audio.setPaused(held);
                         audio.start();
                         if (stopped) audio.stop();
                     }
@@ -599,15 +668,34 @@ public final class ClientPlayback {
                             blockedPicture = true;
                             break;
                         }
-                        synchronized (lock) {
-                            byte[] swap = front;
-                            front = back;
-                            back = swap;
-                            newFrame = true;
+                        double due = frames / (double) FPS;
+                        boolean late = false;
+                        if (frames > 0 && !image) {
+                            double now;
+                            while (!stopped && (held || due > (now = clock()) + 0.004)) {
+                                Thread.sleep(held ? 25 : 5);
+                            }
+                            late = clock() - due > 0.12 && frames % 6 != 0; // behind the sound: skip pictures
+                        }
+                        if (!late) {
+                            synchronized (lock) {
+                                byte[] swap = front;
+                                front = back;
+                                back = swap;
+                                newFrame = true;
+                            }
+                        }
+                        if (frames == 0 && !image) {
+                            shown = true;
+                            startTogether();
                         }
                         frames++;
                         iterationFrames = frames;
                     }
+                    // let the last bit of sound finish
+                    AudioPlayer tail = audio;
+                    for (int i = 0; i < 50 && !stopped && !image && tail != null && tail.clock() >= 0
+                            && tail.clock() < frames / (double) FPS; i++) Thread.sleep(20);
                     p.destroyForcibly();
                     p.waitFor(2, TimeUnit.SECONDS);
                     AudioPlayer finishedAudio = audio;
@@ -630,12 +718,19 @@ public final class ClientPlayback {
                         firstPass = true;
                         continue;
                     }
+                    if (directLink != null && frames > 0 && knownDuration > 10 && position() < knownDuration - 5
+                            && reconnects < 3) {
+                        reconnects++; // the connection died in the middle: continue from the same second
+                        resumeAt = position();
+                        continue;
+                    }
                     if (frames == 0 && directLink != null && (seek == 0 || seek < knownDuration - 2)) {
                         // this FFmpeg or this server cannot play it live: use the download way instead
                         chat("[VYNDRA] Live playback failed, downloading the video first...");
                         String file;
                         if (youtubePage != null) {
                             liveFailed.add(youtubePage);
+                            youtubeLinks.remove(youtubePage); // the old links may be the problem
                             String[] files = downloadYouTube(youtube(youtubePage), youtubePage);
                             file = files[0];
                             soundFile = files[1];
@@ -1063,7 +1158,6 @@ public final class ClientPlayback {
                 + "pad=" + W + ":" + H + ":(ow-iw)/2:(oh-ih)/2:black";
         List<String> command = new ArrayList<>(List.of(
                 ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"));
-        if (!image) command.add("-re");
         command.addAll(List.of(
                 "-protocol_whitelist", network ? "http,https,tcp,tls,crypto" : "file,pipe"));
         if (network) {

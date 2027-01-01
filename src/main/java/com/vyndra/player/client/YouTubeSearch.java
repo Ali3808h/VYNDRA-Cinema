@@ -20,7 +20,14 @@ import java.util.List;
  * Returns plain video metadata (id, title, channel, duration) with no external dependencies.
  */
 final class YouTubeSearch {
-    record Item(String id, String title, String channel, String duration) {
+    record Item(String id, String title, String channel, String duration, String views, String age) {
+        String meta() {
+            StringBuilder s = new StringBuilder(channel);
+            if (!views.isEmpty()) s.append("  •  ").append(views);
+            if (!age.isEmpty()) s.append("  •  ").append(age);
+            return s.toString();
+        }
+
         String url() {
             return "https://www.youtube.com/watch?v=" + id;
         }
@@ -33,10 +40,12 @@ final class YouTubeSearch {
 
     private YouTubeSearch() {}
 
-    static List<Item> search(String query, int maxResults) throws IOException {
+    /** One page of results; "next" asks for the following page (null: there is none). */
+    record Page(List<Item> items, String next) {}
+
+    static Page search(String query, String continuation) throws IOException {
         String q = query == null ? "" : query.trim();
-        if (q.isEmpty()) return List.of();
-        int limit = Math.max(1, Math.min(20, maxResults));
+        if (q.isEmpty() && continuation == null) return new Page(List.of(), null);
 
         JsonObject client = new JsonObject();
         client.addProperty("clientName", "WEB");
@@ -49,7 +58,8 @@ final class YouTubeSearch {
 
         JsonObject body = new JsonObject();
         body.add("context", context);
-        body.addProperty("query", q);
+        if (continuation == null) body.addProperty("query", q);
+        else body.addProperty("continuation", continuation);
 
         HttpURLConnection conn = (HttpURLConnection) new URL(ENDPOINT).openConnection();
         try {
@@ -81,11 +91,31 @@ final class YouTubeSearch {
             if (!parsed.isJsonObject()) throw new IOException("Unexpected search response");
 
             List<Item> out = new ArrayList<>();
-            collectVideos(parsed.getAsJsonObject(), out, limit);
-            return out;
+            collectVideos(parsed.getAsJsonObject(), out, 40);
+            return new Page(out, token(parsed));
         } finally {
             conn.disconnect();
         }
+    }
+
+    private static String token(JsonElement node) {
+        if (node.isJsonObject()) {
+            JsonObject o = node.getAsJsonObject();
+            if (o.has("continuationCommand") && o.get("continuationCommand").isJsonObject()) {
+                JsonObject command = o.getAsJsonObject("continuationCommand");
+                if (command.has("token")) return command.get("token").getAsString();
+            }
+            for (String key : o.keySet()) {
+                String found = token(o.get(key));
+                if (found != null) return found;
+            }
+        } else if (node.isJsonArray()) {
+            for (JsonElement el : node.getAsJsonArray()) {
+                String found = token(el);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     private static void collectVideos(JsonElement node, List<Item> out, int limit) {
@@ -123,7 +153,7 @@ final class YouTubeSearch {
         if (channel.isEmpty()) channel = readText(vr, "shortBylineText");
         String duration = readText(vr, "lengthText");
         if (duration.isEmpty()) duration = "LIVE";
-        return new Item(id, title, channel, duration);
+        return new Item(id, title, channel, duration, readText(vr, "shortViewCountText"), readText(vr, "publishedTimeText"));
     }
 
     private static String readText(JsonObject obj, String key) {

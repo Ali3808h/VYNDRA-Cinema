@@ -377,6 +377,10 @@ final class ScreenUi {
     static String shortSource(int maxChars) {
         String s = ClientPlayback.currentSource();
         if (s.isEmpty()) return "Nothing playing";
+        String title = ClientPlayback.title();
+        if (!title.isEmpty()) {
+            return YouTubeThumbs.visual(title.length() > maxChars ? title.substring(0, Math.max(1, maxChars - 3)) + "..." : title);
+        }
         int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
         String name = slash >= 0 && slash < s.length() - 1 ? s.substring(slash + 1) : s;
         if (name.length() > maxChars) name = name.substring(0, Math.max(1, maxChars - 3)) + "...";

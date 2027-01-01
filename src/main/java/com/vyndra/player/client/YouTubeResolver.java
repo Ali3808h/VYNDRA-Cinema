@@ -59,7 +59,7 @@ final class YouTubeResolver {
     }
 
     /** video = direct link to a picture file; audio = direct link to a separate sound file, or null when the video has sound. */
-    record Result(String video, String audio) {}
+    record Result(String video, String audio, String title, long seconds, boolean live) {}
 
     /** One way of asking YouTube (the app identity it should believe it is talking to). */
     private record Client(String name, String id, String version, String screen, String platform, String make,
@@ -95,6 +95,8 @@ final class YouTubeResolver {
 
     private static final String NONCE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     private static final java.util.Random RANDOM = new java.util.Random();
+    private static volatile int lastGood;
+    private static final java.util.Map<String, String> visitors = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static String randomString(int length) {
         StringBuilder sb = new StringBuilder(length);
@@ -107,8 +109,9 @@ final class YouTubeResolver {
         String id = videoId(url);
         if (id == null) throw new IllegalArgumentException("This is not a valid YouTube video link.");
         StringBuilder report = new StringBuilder();
-        String player = YouTubeDecoder.playerId(id); // null: links are used as they are
-        for (Client client : CLIENTS) {
+        int first = lastGood;
+        for (int i = 0; i < CLIENTS.length; i++) {
+            Client client = CLIENTS[(first + i) % CLIENTS.length]; // the one that worked last time goes first
             String cpn = randomString(16);
             try { // one client answering strangely must not stop the others
                 JsonObject response = ask(id, client, cpn);
@@ -119,10 +122,17 @@ final class YouTubeResolver {
                     report.append(client.name()).append(": ").append(reason).append("; ");
                     continue;
                 }
-                Result best = pick(response, player);
+                Result best = pick(response);
                 if (best != null) {
                     downloadAgent = client.agent();
-                    return new Result(withNonce(best.video(), cpn), best.audio() == null ? null : withNonce(best.audio(), cpn));
+                    lastGood = (first + i) % CLIENTS.length;
+                    JsonObject details = response.has("videoDetails") && response.get("videoDetails").isJsonObject()
+                            ? response.getAsJsonObject("videoDetails") : new JsonObject();
+                    String title = details.has("title") ? details.get("title").getAsString() : "";
+                    long seconds = details.has("lengthSeconds") ? details.get("lengthSeconds").getAsLong() : 0;
+                    if (best.live()) return new Result(best.video(), null, title, 0, true);
+                    return new Result(withNonce(best.video(), cpn), best.audio() == null ? null : withNonce(best.audio(), cpn),
+                            title, seconds, false);
                 }
                 report.append(client.name()).append(": ").append(describe(response)).append("; ");
             } catch (Exception problem) {
@@ -155,22 +165,28 @@ final class YouTubeResolver {
 
     private record Found(String url, long score, String cipher) {}
 
-    private static Result pick(JsonObject response, String player) {
+    private static Result pick(JsonObject response) {
         if (!response.has("streamingData") || !response.get("streamingData").isJsonObject()) return null;
         JsonObject data = response.getAsJsonObject("streamingData");
-        int limit = Math.max(360, Math.min(720, ClientConfig.maxHeight()));
+        JsonObject details = response.has("videoDetails") && response.get("videoDetails").isJsonObject()
+                ? response.getAsJsonObject("videoDetails") : new JsonObject();
+        if (details.has("isLive") && details.get("isLive").getAsBoolean() && data.has("hlsManifestUrl")) {
+            return new Result(data.get("hlsManifestUrl").getAsString(), null, "", 0, true);
+        }
+        // no point fetching a bigger picture than the screen shows
+        int limit = Math.max(360, Math.min(Math.min(720, ClientConfig.maxHeight()), ClientPlayback.height()));
         Found progressive = best(data, "formats", "video/mp4", limit, false, "avc1");
         if (progressive == null) progressive = best(data, "formats", "video/mp4", limit, false, null);
         // separate picture and sound files: sharper (up to the limit), but two downloads; avc1 (h264) decodes everywhere
         Found video = best(data, "adaptiveFormats", "video/mp4", limit, false, "avc1");
         Found audio = best(data, "adaptiveFormats", "audio/mp4", 0, true, null);
         if (video != null && audio != null && (progressive == null || video.score() > progressive.score())) {
-            String v = finish(video, player), a = finish(audio, player);
-            if (v != null && a != null) return new Result(v, a);
+            String v = finish(video), a = finish(audio);
+            if (v != null && a != null) return new Result(v, a, "", 0, false);
         }
         if (progressive != null) {
-            String p = finish(progressive, player);
-            if (p != null) return new Result(p, null);
+            String p = finish(progressive);
+            if (p != null) return new Result(p, null, "", 0, false);
         }
         return null;
     }
@@ -204,10 +220,12 @@ final class YouTubeResolver {
     }
 
     /** Makes a picked format playable: solves its signature (protected links) and its speed parameter n. */
-    private static String finish(Found f, String player) {
+    private static String finish(Found f) {
         if (f == null) return null;
         String url = f.url();
+        String player = null; // asked for only when a link really needs decoding
         if (f.cipher() != null) {
+            player = YouTubeDecoder.playerId();
             if (player == null) return null;
             String base = null, sig = null, sp = "signature";
             for (String part : f.cipher().split("&")) {
@@ -223,7 +241,10 @@ final class YouTubeResolver {
             if (solved == null) return null;
             url = base + (base.contains("?") ? "&" : "?") + sp + "=" + urlEncode(solved);
         }
-        if (player != null) url = withDecodedN(url, player);
+        if (N_PARAM.matcher(url).find()) {
+            if (player == null) player = YouTubeDecoder.playerId();
+            if (player != null) url = withDecodedN(url, player);
+        }
         return url;
     }
 
@@ -298,7 +319,11 @@ final class YouTubeResolver {
             body.addProperty("racyCheckOk", true);
             return post(WEB + "player?prettyPrint=false", c, body);
         }
-        String visitor = visitorData(c);
+        String visitor = visitors.get(c.name());
+        if (visitor == null) {
+            visitor = visitorData(c);
+            if (visitor != null) visitors.put(c.name(), visitor);
+        }
         JsonObject body = new JsonObject();
         body.add("context", context(c, visitor));
         String t = "&t=" + randomString(12) + "&id=" + id;

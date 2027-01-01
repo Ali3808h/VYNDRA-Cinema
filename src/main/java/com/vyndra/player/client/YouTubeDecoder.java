@@ -24,26 +24,27 @@ final class YouTubeDecoder {
     private static final String API_AGENT = "PipePipe/4.9.0";
     private static final String WEB_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-    private static final Pattern PLAYER = Pattern.compile("/s/player/([0-9a-fA-F]{8})/");
 
     private static final Map<String, String> solved = new ConcurrentHashMap<>();
-    private static final Map<String, String> players = new ConcurrentHashMap<>();
 
     private YouTubeDecoder() {}
 
-    /** The 8 character id of the player script YouTube uses for this video, or null. */
-    static String playerId(String videoId) {
-        String known = players.get(videoId);
-        if (known != null) return known;
+    private static final Pattern IFRAME = Pattern.compile("player\\\\?/([0-9a-fA-F]{8})\\\\?/");
+    private static volatile String player;
+    private static volatile long playerAt;
+
+    /** The 8 character id of YouTube's current player script (a tiny download, kept for an hour), or null. */
+    static String playerId() {
+        if (player != null && System.currentTimeMillis() - playerAt < 3600_000L) return player;
         try {
-            String html = read("https://www.youtube.com/watch?v=" + videoId + "&hl=en", WEB_AGENT, 3_000_000);
-            Matcher m = PLAYER.matcher(html);
-            if (!m.find()) return null;
-            players.put(videoId, m.group(1));
-            return m.group(1);
+            Matcher m = IFRAME.matcher(read("https://www.youtube.com/iframe_api", WEB_AGENT, 500_000));
+            if (!m.find()) return player;
+            player = m.group(1);
+            playerAt = System.currentTimeMillis();
         } catch (Exception e) {
-            return null;
+            return player;
         }
+        return player;
     }
 
     static String decodeN(String player, String value) {

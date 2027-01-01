@@ -1,9 +1,7 @@
 package com.vyndra.player.client;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.vyndra.player.VyndraPlayer;
 import com.vyndra.player.block.ScreenBlockEntity;
 import com.vyndra.player.block.ScreenGeometry;
 import com.vyndra.player.block.ScreenGroups;
@@ -12,19 +10,12 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Matrix4f;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 
 /**
  * YouTube search results shown ON the smart-TV screen, with thumbnails, scrolling and a way back home.
@@ -32,12 +23,8 @@ import java.util.Map;
  */
 final class YouTubeScreen {
     private static final float CH = ScreenUi.CH;
-    private static final int ROWS = 3;
-    private static final float ROW_Y = 30f, ROW_H = 44f, CARD_H = 40f;
-    private static final float THUMB_W = 60f, THUMB_H = 34f;
-    private static final int MAX_THUMBS = 60;
-    private static final String AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+    private static final int ROWS = 2;
+    private static final float ROW_Y = 29f, ROW_H = 65f, CARD_H = 63f;
 
     private static boolean view;
     private static boolean searchFromScreen;
@@ -46,18 +33,7 @@ final class YouTubeScreen {
     private static String query = "";
     private static String status = "Press Search to find a video";
     private static int scroll;
-
-    private static final Map<String, Thumb> thumbs = new HashMap<>();
-
-    private static final class Thumb {
-        final ResourceLocation location;
-        volatile boolean ready;
-        volatile boolean failed;
-
-        Thumb(ResourceLocation location) {
-            this.location = location;
-        }
-    }
+    private static int columns = 3;
 
     private YouTubeScreen() {}
 
@@ -68,7 +44,27 @@ final class YouTubeScreen {
     static boolean searchFromScreen() { return searchFromScreen; }
 
     /** The YouTube tile on the home screen: show the results page (the last search is kept). */
-    static void openView() { view = true; }
+    static void openView() {
+        view = true;
+        if (!items.isEmpty() || busy) return;
+        busy = true;
+        status = "Loading...";
+        Thread t = new Thread(() -> {
+            try {
+                List<YouTubeSearch.Item> found = YouTubeSearch.search("trending", null).items();
+                Minecraft.getInstance().execute(() -> {
+                    if (!busy || !items.isEmpty()) return;
+                    busy = false;
+                    items = new ArrayList<>(found);
+                    status = "Trending";
+                });
+            } catch (Exception e) {
+                Minecraft.getInstance().execute(() -> setError(e.getMessage()));
+            }
+        }, "vyndra-yt-home");
+        t.setDaemon(true);
+        t.start();
+    }
 
     /** Home button: leave YouTube, the screen shows its app tiles again. */
     static void leave() { view = false; }
@@ -105,8 +101,9 @@ final class YouTubeScreen {
     }
 
     private static void scrollBy(int delta) {
-        int max = Math.max(0, items.size() - ROWS);
-        scroll = Math.max(0, Math.min(max, scroll + delta));
+        int rows = (items.size() + columns - 1) / columns;
+        int max = Math.max(0, rows - ROWS) * columns;
+        scroll = Math.max(0, Math.min(max, scroll + delta * columns));
     }
 
     // ---- layout (shared by drawing and clicking) ----
@@ -131,14 +128,18 @@ final class YouTubeScreen {
     private static Box upBox() { return new Box(6f, CH - 19f, 34f, 15f); }
     private static Box downBox() { return new Box(44f, CH - 19f, 40f, 15f); }
 
-    private static Box card(int row, float cw) {
-        return new Box(6f, ROW_Y + row * ROW_H, cw - 12f, CARD_H);
+    private static int columns(float cw) { return Math.max(2, Math.min(4, (int) (cw / 90f))); }
+
+    private static Box card(int slot, float cw) {
+        float w = (cw - 6f * (columns + 1)) / columns;
+        return new Box(6f + (slot % columns) * (w + 6f), ROW_Y + (slot / columns) * ROW_H, w, CARD_H);
     }
 
     // ---- click ----
 
     /** A press on the results page; (cx, cy) are canvas units. */
     static void click(double cx, double cy, float cw) {
+        columns = columns(cw);
         if (homeBox(cw).hit(cx, cy)) {
             leave();
             return;
@@ -155,51 +156,15 @@ final class YouTubeScreen {
             scrollBy(1);
             return;
         }
-        for (int row = 0; row < ROWS; row++) {
-            if (card(row, cw).hit(cx, cy)) {
-                int idx = scroll + row;
+        for (int slot = 0; slot < ROWS * columns; slot++) {
+            if (card(slot, cw).hit(cx, cy)) {
+                int idx = scroll + slot;
                 if (idx < items.size()) {
                     ClientPlayback.play(items.get(idx).url(), ScreenGui.lastLoop);
+                    leave(); // show the video, like opening it on YouTube
                 }
                 return;
             }
-        }
-    }
-
-    // ---- thumbnails ----
-
-    /** The picture of a video, or null while it is still downloading (a grey box is drawn instead). */
-    private static Thumb thumb(String id) {
-        Thumb known = thumbs.get(id);
-        if (known != null) return known.ready ? known : null;
-        if (thumbs.size() >= MAX_THUMBS) return null;
-        String safe = id.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "_");
-        ResourceLocation location = ResourceLocation.fromNamespaceAndPath(VyndraPlayer.MOD_ID, "yt/" + safe);
-        Thumb created = new Thumb(location);
-        thumbs.put(id, created);
-        Thread t = new Thread(() -> load(id, created), "vyndra-yt-thumb");
-        t.setDaemon(true);
-        t.start();
-        return null;
-    }
-
-    private static void load(String id, Thumb target) {
-        try {
-            HttpURLConnection conn = (HttpURLConnection) new URL("https://i.ytimg.com/vi/" + id + "/mqdefault.jpg").openConnection();
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(10000);
-            conn.setRequestProperty("User-Agent", AGENT);
-            try (InputStream in = conn.getInputStream()) {
-                NativeImage image = NativeImage.read(in);
-                Minecraft.getInstance().execute(() -> {
-                    Minecraft.getInstance().getTextureManager().register(target.location, new DynamicTexture(image));
-                    target.ready = true;
-                });
-            } finally {
-                conn.disconnect();
-            }
-        } catch (Exception e) {
-            target.failed = true;
         }
     }
 
@@ -265,60 +230,57 @@ final class YouTubeScreen {
         VertexConsumer vc = buffers.getBuffer(RenderType.text(ScreenUiRenderer.WHITE));
         float cw = c.cw;
 
-        // background, top bar, footer
-        q(vc, pose, c, 0, 0, cw, CH, 0xFF0A0B14, 0.001f);
-        q(vc, pose, c, 0, 0, cw, 26, 0xFF14172C, 0.0015f);
-        q(vc, pose, c, 0, 26, cw, 1.5f, 0xFFE62117, 0.002f);
-        q(vc, pose, c, 0, CH - 22, cw, 22, 0xFF0F1120, 0.0015f);
+        columns = columns(cw);
 
-        // top buttons
-        Box home = homeBox(cw), search = searchBox(cw);
-        boolean homeHover = home.hit(hoverX, hoverY), searchHover = search.hit(hoverX, hoverY);
-        q(vc, pose, c, home.x, home.y, home.w, home.h, homeHover ? 0xFF6B85FF : 0xFF282C4A, 0.002f);
-        q(vc, pose, c, search.x, search.y, search.w, search.h, searchHover ? 0xFF6B85FF : 0xFF282C4A, 0.002f);
-        q(vc, pose, c, search.x + 1, search.y + 1, search.w - 2, search.h - 2, searchHover ? 0xFF28377A : 0xFFB3261E, 0.0025f);
-        q(vc, pose, c, home.x + 1, home.y + 1, home.w - 2, home.h - 2, homeHover ? 0xFF28377A : 0xFF15182B, 0.0025f);
+        // background and buttons
+        q(vc, pose, c, 0, 0, cw, CH, 0xFF0F0F0F, 0.001f);
+        Box home = homeBox(cw), search = searchBox(cw), up = upBox(), down = downBox();
+        for (Box b : new Box[] {home, search, up, down}) {
+            q(vc, pose, c, b.x, b.y, b.w, b.h, b.hit(hoverX, hoverY) ? 0xFF4A4A4A : 0xFF272727, 0.002f);
+        }
+        // red play logo
+        q(vc, pose, c, 7, 7, 18, 12, 0xFFFF0033, 0.002f);
+        for (int i = 0; i < 4; i++) q(vc, pose, c, 13 + i * 1.8f, 9.5f + i, 1.8f, 7 - i * 2, 0xFFFFFFFF, 0.0025f);
 
-        // result cards
-        for (int row = 0; row < ROWS; row++) {
-            int idx = scroll + row;
+        // video cards: thumbnail with its length, then title and channel
+        for (int slot = 0; slot < ROWS * columns; slot++) {
+            int idx = scroll + slot;
             if (idx >= items.size()) break;
             YouTubeSearch.Item item = items.get(idx);
-            Box card = card(row, cw);
-            boolean hover = card.hit(hoverX, hoverY);
-            q(vc, pose, c, card.x, card.y, card.w, card.h, hover ? 0xFF232744 : 0xFF15182B, 0.0015f);
-            Thumb t = thumb(item.id());
-            float tx = card.x + 4f, ty = card.y + 3f;
-            if (t != null) {
-                image(buffers.getBuffer(RenderType.text(t.location)), pose, c, tx, ty, THUMB_W, THUMB_H, 0.0025f);
-            } else {
-                q(vc, pose, c, tx, ty, THUMB_W, THUMB_H, 0xFF2A2E44, 0.0025f);
-            }
+            Box card = card(slot, cw);
+            if (card.hit(hoverX, hoverY)) q(buffers.getBuffer(RenderType.text(ScreenUiRenderer.WHITE)), pose, c, card.x - 2, card.y - 2, card.w + 4, card.h + 3, 0xFF272727, 0.0015f);
+            float th = Math.min(42f, card.w * 9f / 16f), tw = th * 16f / 9f, tx = card.x + (card.w - tw) / 2f;
+            ResourceLocation picture = YouTubeThumbs.get(item.id());
+            VertexConsumer target = buffers.getBuffer(RenderType.text(picture == null ? ScreenUiRenderer.WHITE : picture));
+            if (picture == null) q(target, pose, c, tx, card.y, tw, th, 0xFF222222, 0.0022f);
+            else image(target, pose, c, tx, card.y, tw, th, 0.0022f);
+            float dw = Minecraft.getInstance().font.width(item.duration()) + 4;
+            q(buffers.getBuffer(RenderType.text(ScreenUiRenderer.WHITE)), pose, c, tx + tw - dw - 1, card.y + th - 10, dw, 9,
+                    item.duration().equals("LIVE") ? 0xFFCC0000 : 0xE0000000, 0.0027f);
         }
 
         // text on top of everything
+        int perPage = ROWS * columns;
         withText(poseStack, c, () -> {
             Font font = Minecraft.getInstance().font;
             Matrix4f pm = poseStack.last().pose();
-            ScreenUiRenderer.text(font, "VYNDRA Tube", 8f, 9f, 0xFFFFFFFF, pm, buffers, false);
+            ScreenUiRenderer.text(font, "VYNDRA Tube", 29f, 9f, 0xFFFFFFFF, pm, buffers, false);
             ScreenUiRenderer.text(font, "Home", home.x + home.w / 2f, home.y + 4f, 0xFFFFFFFF, pm, buffers, true);
             ScreenUiRenderer.text(font, "Search", search.x + search.w / 2f, search.y + 4f, 0xFFFFFFFF, pm, buffers, true);
-            for (int row = 0; row < ROWS; row++) {
-                int idx = scroll + row;
+            for (int slot = 0; slot < perPage; slot++) {
+                int idx = scroll + slot;
                 if (idx >= items.size()) break;
                 YouTubeSearch.Item item = items.get(idx);
-                Box card = card(row, cw);
-                float textX = card.x + THUMB_W + 10f;
-                float maxW = card.w - THUMB_W - 16f;
-                ScreenUiRenderer.text(font, trim(font, item.title(), maxW), textX, card.y + 5f, 0xFFFFFFFF, pm, buffers, false);
-                String meta = item.channel() + "  " + item.duration();
-                ScreenUiRenderer.text(font, trim(font, meta, maxW), textX, card.y + 22f, 0xFFAAB4D0, pm, buffers, false);
+                Box card = card(slot, cw);
+                float th = Math.min(42f, card.w * 9f / 16f), tw = th * 16f / 9f, tx = card.x + (card.w - tw) / 2f;
+                float dw = font.width(item.duration()) + 4;
+                ScreenUiRenderer.text(font, item.duration(), tx + tw - dw + 1, card.y + th - 9.5f, 0xFFFFFFFF, pm, buffers, false);
+                ScreenUiRenderer.text(font, YouTubeThumbs.fit(font, item.title(), (int) card.w), card.x, card.y + 45f, 0xFFF1F1F1, pm, buffers, false);
+                ScreenUiRenderer.text(font, YouTubeThumbs.fit(font, item.channel(), (int) card.w), card.x, card.y + 54f, 0xFFAAAAAA, pm, buffers, false);
             }
-            Box up = upBox(), down = downBox();
             ScreenUiRenderer.text(font, "Up", up.x + up.w / 2f, up.y + 3f, 0xFFFFFFFF, pm, buffers, true);
             ScreenUiRenderer.text(font, "Down", down.x + down.w / 2f, down.y + 3f, 0xFFFFFFFF, pm, buffers, true);
-            String line = busy ? status : trim(font, status, cw - 100f);
-            ScreenUiRenderer.text(font, line, 92f, CH - 16f, busy ? 0xFF9AB4FF : 0xFFAAB4D0, pm, buffers, false);
+            ScreenUiRenderer.text(font, YouTubeThumbs.fit(font, status, (int) (cw - 100f)), 92f, CH - 16f, 0xFFAAAAAA, pm, buffers, false);
         });
     }
 }

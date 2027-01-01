@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.sounds.SoundSource;
 import org.lwjgl.openal.AL10;
+import org.lwjgl.openal.AL11;
 
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -31,6 +32,10 @@ final class AudioPlayer {
     private volatile boolean stopped;
     private volatile Process process;
     private Thread thread;
+    // sound is the master clock: the picture follows what OpenAL has really played
+    private volatile boolean released, paused, ready, finished;
+    private volatile double clockValue, clockAhead;
+    private volatile long clockAt = System.nanoTime();
 
     AudioPlayer(String ffmpeg, String libDir, String file, double startAt, String agent) {
         this.agent = agent;
@@ -50,6 +55,22 @@ final class AudioPlayer {
         stopped = true;
         Process p = process;
         if (p != null) p.destroyForcibly();
+    }
+
+    boolean ready() { return ready || finished; }
+
+    /** Lets the prepared sound start (called when the first picture is on the screen). */
+    void release() { released = true; }
+
+    void setPaused(boolean value) {
+        paused = value;
+        clockAhead = 0;
+    }
+
+    /** Seconds of sound played so far, or -1 when there is no running sound to follow. */
+    double clock() {
+        if (finished || !released) return -1;
+        return clockValue + Math.min((System.nanoTime() - clockAt) / 1e9, clockAhead);
     }
 
     private void run() {
@@ -107,9 +128,30 @@ final class AudioPlayer {
             ByteBuffer direct = ByteBuffer.allocateDirect(CHUNK);
             InputStream in = p.getInputStream();
             boolean ended = false;
+            int frameBytes = spatial ? 2 : 4;
+            ArrayDeque<Integer> sizes = new ArrayDeque<>();
+            long doneBytes = 0, queuedBytes = 0;
             while (!stopped) {
                 int processed = AL10.alGetSourcei(source, AL10.AL_BUFFERS_PROCESSED);
-                while (processed-- > 0) free.add(AL10.alSourceUnqueueBuffers(source));
+                while (processed-- > 0) {
+                    free.add(AL10.alSourceUnqueueBuffers(source));
+                    int size = sizes.isEmpty() ? 0 : sizes.poll();
+                    doneBytes += size;
+                    queuedBytes -= size;
+                }
+                int state = AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE);
+                if (paused) {
+                    if (state == AL10.AL_PLAYING) AL10.alSourcePause(source);
+                } else if (released && state != AL10.AL_PLAYING && queuedBytes > 0) {
+                    AL10.alSourcePlay(source);
+                    state = AL10.AL_PLAYING;
+                }
+                int offset = AL10.alGetSourcei(source, AL11.AL_SAMPLE_OFFSET);
+                double played = (doneBytes / frameBytes + offset) / (double) RATE;
+                clockValue = Math.max(clockValue, played);
+                clockAhead = state == AL10.AL_PLAYING && !paused
+                        ? Math.max(0, (doneBytes + queuedBytes) / frameBytes / (double) RATE - clockValue) : 0;
+                clockAt = System.nanoTime();
                 float g = gain();
                 if (spatial && SoundSpot.valid) {
                     AL10.alSource3f(source, AL10.AL_POSITION, SoundSpot.rx, SoundSpot.ry, SoundSpot.rz);
@@ -118,11 +160,13 @@ final class AudioPlayer {
                 AL10.alSourcef(source, AL10.AL_GAIN, g);
 
                 if (ended) {
-                    if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) break;
+                    ready = true;
+                    if (released && !paused && queuedBytes <= 0) break;
                     Thread.sleep(20);
                     continue;
                 }
                 if (free.isEmpty()) {
+                    ready = true;
                     Thread.sleep(10);
                     continue;
                 }
@@ -142,9 +186,8 @@ final class AudioPlayer {
                 int buffer = free.poll();
                 AL10.alBufferData(buffer, spatial ? AL10.AL_FORMAT_MONO16 : AL10.AL_FORMAT_STEREO16, direct, RATE);
                 AL10.alSourceQueueBuffers(source, buffer);
-                if (AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE) != AL10.AL_PLAYING) {
-                    AL10.alSourcePlay(source);
-                }
+                sizes.add(read);
+                queuedBytes += read;
                 if (read < CHUNK) ended = true;
             }
         } catch (InterruptedException interrupted) {
@@ -152,6 +195,7 @@ final class AudioPlayer {
         } catch (Throwable error) {
             if (!stopped) LOGGER.warn("VYNDRA audio failed (the picture keeps playing)", error);
         } finally {
+            finished = true;
             try {
                 if (source != 0) {
                     AL10.alSourceStop(source);

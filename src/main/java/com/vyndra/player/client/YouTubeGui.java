@@ -1,259 +1,303 @@
 package com.vyndra.player.client;
 
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Full YouTube-style search and playback screen opened from the Smart TV home screen's YouTube tile.
- * Touch-friendly for Android (PojavLauncher) and PC. All drawing is original Minecraft UI.
+ * YouTube-style page: search pill, category chips, a scrolling grid of thumbnails and a mini player.
+ * Works with a mouse and with touch (drag to scroll, tap to play).
  */
 final class YouTubeGui extends Screen {
+    private static final String[][] CHIPS = {
+            {"Home", "trending"}, {"Music", "music"}, {"Gaming", "gaming"}, {"Minecraft", "minecraft"},
+            {"Movies", "movie trailers"}, {"عربي", "منوعات عربية"}};
+
+    // kept between openings, so the page comes back as it was left
     private static String lastQuery = "";
-    private static List<YouTubeSearch.Item> cachedResults = new ArrayList<>();
+    private static String shownQuery = "";
+    private static final List<YouTubeSearch.Item> results = new ArrayList<>();
+    private static String next;
+    private static String status = "";
+    private static boolean loading;
+    private static int request;
+    private static double scroll;
 
     private EditBox searchBox;
-    private Button searchBtn;
-    private Button retryBtn;
-    private final List<Button> rowButtons = new ArrayList<>();
+    private int left, panel, columns, cardW, thumbH, cardH;
+    private double dragged;
+    private int pressed = -1;
 
-    private List<YouTubeSearch.Item> results = new ArrayList<>(cachedResults);
-    private boolean loading;
-    private String status = "";
-    private int scroll;
-    private int visibleRows = 5;
+    private static final int GAP = 8, LIST_TOP = 52, PLAYER_H = 30;
 
     YouTubeGui() {
-        super(Component.literal("VYNDRA YouTube"));
+        super(Component.literal("VYNDRA Tube"));
     }
 
     @Override
     protected void init() {
-        rowButtons.clear();
-        int pad = 16;
-        int panelW = Math.min(this.width - pad * 2, 460);
-        int x0 = (this.width - panelW) / 2;
-        int top = 18;
+        panel = Math.min(this.width - 16, 640);
+        left = (this.width - panel) / 2;
+        columns = Math.max(1, Math.min(5, (panel + GAP) / 115));
+        cardW = (panel - (columns - 1) * GAP) / columns;
+        thumbH = cardW * 9 / 16;
+        cardH = thumbH + 38;
 
-        // Top navigation
-        addRenderableWidget(Button.builder(Component.literal("Settings"), b -> {
-            ScreenGui.selectTab("SETTINGS");
-            if (this.minecraft != null) this.minecraft.setScreen(new ScreenGui());
-        }).bounds(x0 + panelW - 92, top, 66, 20).build());
-
-        addRenderableWidget(Button.builder(Component.literal("X"), b -> onClose())
-                .bounds(x0 + panelW - 22, top, 22, 20).build());
-
-        // Search bar + button
-        int barY = top + 28;
-        int btnW = 74;
-        searchBox = new EditBox(this.font, x0, barY, panelW - btnW - 6, 22, Component.literal("Search YouTube or paste URL"));
+        int boxX = left + 96, boxW = Math.max(60, panel - 96 - 104);
+        searchBox = new EditBox(this.font, boxX + 8, 12, boxW - 14, 12, Component.literal("Search"));
+        searchBox.setBordered(false);
         searchBox.setMaxLength(512);
-        searchBox.setHint(Component.literal("Search YouTube or paste a link..."));
+        searchBox.setHint(Component.literal("Search or paste a link"));
         searchBox.setValue(lastQuery);
         addRenderableWidget(searchBox);
-
-        searchBtn = Button.builder(Component.literal("Search"), b -> runSearchOrPlay())
-                .bounds(x0 + panelW - btnW, barY, btnW, 22).build();
-        addRenderableWidget(searchBtn);
-
-        retryBtn = Button.builder(Component.literal("Retry"), b -> runSearchOrPlay())
-                .bounds(x0 + panelW / 2 - 40, barY + 64, 80, 22).build();
-        retryBtn.visible = false;
-        addRenderableWidget(retryBtn);
-
-        // Calculate how many result rows fit cleanly
-        int listTop = barY + 34;
-        int availH = this.height - listTop - 32;
-        int rowH = 34;
-        visibleRows = Math.max(2, Math.min(8, availH / rowH));
-
-        for (int i = 0; i < visibleRows; i++) {
-            final int slot = i;
-            int ry = listTop + i * rowH;
-            Button playBtn = Button.builder(Component.literal("Play"), b -> playSlot(slot))
-                    .bounds(x0 + panelW - 54, ry + 5, 50, 22).build();
-            playBtn.visible = false;
-            rowButtons.add(playBtn);
-            addRenderableWidget(playBtn);
-        }
-
-        // Scroll buttons (touch-friendly for Android)
-        int footY = this.height - 26;
-        addRenderableWidget(Button.builder(Component.literal("Up"), b -> scrollBy(-1))
-                .bounds(x0, footY, 44, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Down"), b -> scrollBy(1))
-                .bounds(x0 + 48, footY, 48, 20).build());
-
         setInitialFocus(searchBox);
-        refreshRowButtons();
+
+        if (results.isEmpty() && !loading) load("trending", false, false);
     }
 
-    private void scrollBy(int delta) {
-        int maxScroll = Math.max(0, results.size() - visibleRows);
-        scroll = Math.max(0, Math.min(maxScroll, scroll + delta));
-        refreshRowButtons();
+    private int viewBottom() {
+        return this.height - (ClientPlayback.active() ? PLAYER_H : 0);
     }
 
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (scrollY > 0) scrollBy(-1);
-        else if (scrollY < 0) scrollBy(1);
-        return true;
+    private double maxScroll() {
+        int rows = (results.size() + columns - 1) / columns;
+        return Math.max(0, rows * cardH - (viewBottom() - LIST_TOP) + 8);
     }
 
-    @Override
-    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (searchBox != null && searchBox.isFocused() && (keyCode == 257 || keyCode == 335)) { // Enter / Numpad Enter
-            runSearchOrPlay();
-            return true;
-        }
-        return super.keyPressed(keyCode, scanCode, modifiers);
+    private void scrollTo(double value) {
+        scroll = Math.max(0, Math.min(maxScroll(), value));
+        if (next != null && !loading && scroll >= maxScroll() - cardH) load(shownQuery, true, false);
     }
 
-    private void runSearchOrPlay() {
-        String q = searchBox.getValue().trim();
-        if (q.isEmpty()) {
-            status = "Type a video name or paste a YouTube link.";
-            retryBtn.visible = false;
-            return;
-        }
-        lastQuery = q;
-        // Direct link pasted: play immediately
-        if (q.startsWith("http://") || q.startsWith("https://")) {
-            ClientPlayback.play(q, ScreenGui.lastLoop);
-            onClose();
-            return;
-        }
+    /** more: add the next page. publish: the person asked, so the TV screen shows the results too. */
+    private void load(String query, boolean more, boolean publish) {
+        String token = more ? next : null;
+        if (more && token == null) return;
+        int mine = ++request;
         loading = true;
-        retryBtn.visible = false;
-        status = "Searching YouTube...";
-        YouTubeScreen.setBusy(q);
-        results = new ArrayList<>();
-        scroll = 0;
-        refreshRowButtons();
-
+        status = "";
+        if (!more) {
+            results.clear();
+            next = null;
+            scroll = 0;
+            shownQuery = query;
+            if (publish) YouTubeScreen.setBusy(query);
+        }
         Thread t = new Thread(() -> {
+            YouTubeSearch.Page page = null;
+            String error = null;
             try {
-                List<YouTubeSearch.Item> found = YouTubeSearch.search(q, 16);
-                if (this.minecraft != null) {
-                    this.minecraft.execute(() -> {
-                        loading = false;
-                        results = found;
-                        cachedResults = new ArrayList<>(found);
-                        boolean back = YouTubeScreen.searchFromScreen();
-                        YouTubeScreen.setResults(found);
-                        if (back) onClose(); // the results are on the screen now
-                        scroll = 0;
-                        status = found.isEmpty() ? "No videos found for \"" + q + "\"." : found.size() + " videos found";
-                        retryBtn.visible = found.isEmpty();
-                        refreshRowButtons();
-                    });
-                }
-            } catch (Exception err) {
-                String msg = err.getMessage() == null ? "Network error" : err.getMessage();
-                if (this.minecraft != null) {
-                    this.minecraft.execute(() -> {
-                        loading = false;
-                        boolean back = YouTubeScreen.searchFromScreen();
-                        YouTubeScreen.setError(msg);
-                        if (back) onClose();
-                        status = "Search failed: " + msg;
-                        retryBtn.visible = true;
-                        refreshRowButtons();
-                    });
-                }
+                page = YouTubeSearch.search(query, token);
+            } catch (Exception e) {
+                error = e.getMessage() == null ? "Network error" : e.getMessage();
             }
+            YouTubeSearch.Page found = page;
+            String problem = error;
+            this.minecraft.execute(() -> {
+                if (mine != request) return; // a newer search replaced this one
+                loading = false;
+                boolean back = publish && YouTubeScreen.searchFromScreen();
+                if (found == null) {
+                    status = "Could not load: " + problem + "  (press Search to retry)";
+                    if (publish) YouTubeScreen.setError(problem);
+                } else {
+                    for (YouTubeSearch.Item item : found.items()) {
+                        if (results.stream().noneMatch(r -> r.id().equals(item.id()))) results.add(item);
+                    }
+                    next = found.items().isEmpty() ? null : found.next();
+                    status = results.isEmpty() ? "No videos found" : "";
+                    if (publish) YouTubeScreen.setResults(results);
+                }
+                if (back && this.minecraft.screen == this) onClose(); // opened from the TV: show them there
+            });
         }, "vyndra-yt-search");
         t.setDaemon(true);
         t.start();
     }
 
-    private void playSlot(int slot) {
-        int idx = scroll + slot;
-        if (idx < 0 || idx >= results.size()) return;
-        YouTubeSearch.Item item = results.get(idx);
-        ScreenEffects.click(1.1f);
-        ClientPlayback.play(item.url(), ScreenGui.lastLoop);
-        onClose();
+    private void submit() {
+        String q = searchBox.getValue().trim();
+        if (q.isEmpty()) return;
+        lastQuery = q;
+        if (q.startsWith("http://") || q.startsWith("https://")) {
+            ClientPlayback.play(q, ScreenGui.lastLoop);
+            YouTubeScreen.leave();
+            onClose();
+            return;
+        }
+        load(q, false, true);
     }
 
-    private void refreshRowButtons() {
-        for (int i = 0; i < rowButtons.size(); i++) {
-            int idx = scroll + i;
-            rowButtons.get(i).visible = !loading && idx < results.size();
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == 257 || keyCode == 335) {
+            submit();
+            return true;
         }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        scrollTo(scroll - scrollY * 28);
+        return true;
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (mouseY > LIST_TOP && mouseY < viewBottom()) {
+            dragged += Math.abs(dragY);
+            scrollTo(scroll - dragY);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseClicked(double mx, double my, int button) {
+        dragged = 0;
+        pressed = cardAt(mx, my);
+        int right = left + panel;
+        if (my < 26) {
+            if (hit(mx, my, right - 100, 7, 44, 18)) { submit(); return true; }
+            if (hit(mx, my, right - 52, 7, 28, 18)) {
+                ScreenGui.selectTab("SETTINGS");
+                this.minecraft.setScreen(new ScreenGui());
+                return true;
+            }
+            if (hit(mx, my, right - 20, 7, 20, 18)) { onClose(); return true; }
+        }
+        int x = left;
+        for (String[] chip : CHIPS) {
+            int w = this.font.width(chip[0]) + 12;
+            if (hit(mx, my, x, 31, w, 15)) {
+                load(chip[1], false, false);
+                return true;
+            }
+            x += w + 5;
+        }
+        if (ClientPlayback.active() && my >= viewBottom()) {
+            if (hit(mx, my, left, viewBottom() + 8, 44, 18)) ClientPlayback.togglePause();
+            else if (hit(mx, my, left + 48, viewBottom() + 8, 34, 18)) ClientPlayback.stop();
+            else if (ClientPlayback.duration() > 0 && my < viewBottom() + 9) {
+                ClientPlayback.seekTo((mx - left) / panel * ClientPlayback.duration());
+            }
+            return true;
+        }
+        return super.mouseClicked(mx, my, button);
+    }
+
+    @Override
+    public boolean mouseReleased(double mx, double my, int button) {
+        int index = cardAt(mx, my);
+        if (button == 0 && dragged < 4 && index >= 0 && index == pressed) { // a tap, not a scroll
+            ScreenEffects.click(1.1f);
+            ClientPlayback.play(results.get(index).url(), ScreenGui.lastLoop);
+            YouTubeScreen.leave();
+            onClose();
+            return true;
+        }
+        return super.mouseReleased(mx, my, button);
+    }
+
+    private int cardAt(double mx, double my) {
+        if (my < LIST_TOP || my >= viewBottom() || mx < left) return -1;
+        int column = (int) ((mx - left) / (cardW + GAP));
+        int row = (int) ((my - LIST_TOP + scroll) / cardH);
+        if (column >= columns || mx - left - column * (cardW + GAP) > cardW) return -1;
+        int index = row * columns + column;
+        return index < results.size() ? index : -1;
+    }
+
+    private static boolean hit(double mx, double my, int x, int y, int w, int h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
+
+    private void button(GuiGraphics g, String label, int x, int y, int w, int h, int color, int textColor, int mx, int my) {
+        g.fill(x + 1, y, x + w - 1, y + h, color);
+        g.fill(x, y + 1, x + w, y + h - 1, color);
+        if (hit(mx, my, x, y, w, h)) g.fill(x, y, x + w, y + h, 0x28FFFFFF);
+        g.drawString(this.font, label, x + (w - this.font.width(label)) / 2, y + (h - 8) / 2, textColor, false);
     }
 
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        g.fill(0, 0, this.width, this.height, 0xE60B0C14);
+        g.fill(0, 0, this.width, this.height, 0xFF0F0F0F);
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        renderBackground(g, mouseX, mouseY, partialTick);
-        int pad = 16;
-        int panelW = Math.min(this.width - pad * 2, 460);
-        int x0 = (this.width - panelW) / 2;
-        int top = 18;
-        int barY = top + 28;
-        int listTop = barY + 34;
-        int rowH = 34;
+    public void render(GuiGraphics g, int mx, int my, float partialTick) {
+        super.render(g, mx, my, partialTick); // background and the search text
+        int right = left + panel;
 
-        // Brand badge (original pixel play mark)
-        g.fill(x0, top + 2, x0 + 22, top + 18, 0xFFE62117);
-        g.drawCenteredString(this.font, ">", x0 + 11, top + 6, 0xFFFFFFFF);
-        g.drawString(this.font, "VYNDRA Tube", x0 + 28, top + 6, 0xFFFFFFFF, false);
+        // logo: red play button and name
+        g.fill(left + 1, 9, left + 20, 23, 0xFFFF0033);
+        g.fill(left, 10, left + 21, 22, 0xFFFF0033);
+        for (int i = 0; i < 4; i++) g.fill(left + 8 + i * 2, 12 + i, left + 10 + i * 2, 20 - i, 0xFFFFFFFF);
+        g.drawString(this.font, "VYNDRA Tube", left + 25, 12, 0xFFFFFFFF, false);
 
-        // Status line
-        if (!status.isEmpty() && results.isEmpty()) {
-            g.drawCenteredString(this.font, status, this.width / 2, barY + 46, loading ? 0xFF9AB4FF : 0xFFFFB080);
+        int boxX = left + 96, boxW = Math.max(60, panel - 96 - 104);
+        g.renderOutline(boxX, 7, boxW, 18, searchBox.isFocused() ? 0xFF3EA6FF : 0xFF303030);
+        button(g, "Search", right - 100, 7, 44, 18, 0xFF272727, 0xFFF1F1F1, mx, my);
+        button(g, "Set", right - 52, 7, 28, 18, 0xFF272727, 0xFFF1F1F1, mx, my);
+        button(g, "X", right - 20, 7, 20, 18, 0xFF272727, 0xFFF1F1F1, mx, my);
+
+        int x = left;
+        for (String[] chip : CHIPS) {
+            int w = this.font.width(chip[0]) + 12;
+            boolean on = shownQuery.equals(chip[1]);
+            button(g, YouTubeThumbs.visual(chip[0]), x, 31, w, 15, on ? 0xFFF1F1F1 : 0xFF272727, on ? 0xFF0F0F0F : 0xFFF1F1F1, mx, my);
+            x += w + 5;
         }
 
-        // Result rows
-        for (int i = 0; i < visibleRows; i++) {
-            int idx = scroll + i;
-            if (idx >= results.size()) break;
-            YouTubeSearch.Item item = results.get(idx);
-            int ry = listTop + i * rowH;
-            boolean hover = mouseX >= x0 && mouseX <= x0 + panelW && mouseY >= ry && mouseY <= ry + rowH - 3;
-            g.fill(x0, ry, x0 + panelW, ry + rowH - 3, hover ? 0xFF232744 : 0xFF161829);
-            g.fill(x0, ry, x0 + 3, ry + rowH - 3, hover ? 0xFFE62117 : 0xFF3A4068);
+        scroll = Math.min(scroll, maxScroll());
+        g.enableScissor(0, LIST_TOP, this.width, viewBottom());
+        int hovered = cardAt(mx, my);
+        for (int i = 0; i < results.size(); i++) {
+            int cx = left + (i % columns) * (cardW + GAP);
+            int cy = LIST_TOP + (i / columns) * cardH - (int) scroll;
+            if (cy + cardH < LIST_TOP || cy > viewBottom()) continue;
+            YouTubeSearch.Item item = results.get(i);
+            if (i == hovered) g.fill(cx - 3, cy - 3, cx + cardW + 3, cy + cardH - 3, 0xFF272727);
+            ResourceLocation picture = YouTubeThumbs.get(item.id());
+            if (picture == null) g.fill(cx, cy, cx + cardW, cy + thumbH, 0xFF222222);
+            else g.blit(picture, cx, cy, cardW, thumbH, 0f, 0f, YouTubeThumbs.W, YouTubeThumbs.H, YouTubeThumbs.W, YouTubeThumbs.H);
+            int dw = this.font.width(item.duration()) + 6;
+            g.fill(cx + cardW - dw - 3, cy + thumbH - 14, cx + cardW - 3, cy + thumbH - 3,
+                    item.duration().equals("LIVE") ? 0xFFCC0000 : 0xD0000000);
+            g.drawString(this.font, item.duration(), cx + cardW - dw, cy + thumbH - 12, 0xFFFFFFFF, false);
+            int ty = cy + thumbH + 4;
+            for (String line : YouTubeThumbs.twoLines(this.font, item.title(), cardW)) {
+                g.drawString(this.font, line, cx, ty, 0xFFF1F1F1, false);
+                ty += 10;
+            }
+            g.drawString(this.font, YouTubeThumbs.fit(this.font, item.meta(), cardW), cx, cy + thumbH + 25, 0xFFAAAAAA, false);
+        }
+        g.disableScissor();
 
-            int maxTitleW = panelW - 72;
-            String title = trim(item.title(), maxTitleW);
-            String meta = trim(item.channel() + "  •  " + item.duration(), maxTitleW);
-            g.drawString(this.font, title, x0 + 9, ry + 6, 0xFFFFFFFF, false);
-            g.drawString(this.font, meta, x0 + 9, ry + 18, 0xFFAAB4D0, false);
+        if (results.isEmpty()) {
+            g.drawCenteredString(this.font, loading ? "Loading..." : status, this.width / 2, LIST_TOP + 30, 0xFFAAAAAA);
         }
 
-        // Footer counter
-        if (!results.isEmpty()) {
-            String info = "Showing " + (scroll + 1) + "-" + Math.min(results.size(), scroll + visibleRows)
-                    + " of " + results.size();
-            g.drawString(this.font, info, x0 + panelW - this.font.width(info), this.height - 20, 0xFF909AB8, false);
+        if (ClientPlayback.active()) {
+            int y = viewBottom();
+            g.fill(0, y, this.width, this.height, 0xFF181818);
+            double duration = ClientPlayback.duration();
+            g.fill(left, y + 2, right, y + 4, 0xFF404040);
+            if (duration > 0) {
+                int done = (int) (panel * Math.min(1, ClientPlayback.positionSeconds() / duration));
+                g.fill(left, y + 2, left + done, y + 4, 0xFFFF0033);
+            }
+            button(g, ClientPlayback.isPaused() ? "Play" : "Pause", left, y + 8, 44, 18, 0xFF272727, 0xFFFFFFFF, mx, my);
+            button(g, "Stop", left + 48, y + 8, 34, 18, 0xFF272727, 0xFFFFFFFF, mx, my);
+            String now = ClientPlayback.loading() ? "Loading..." : ClientPlayback.title();
+            g.drawString(this.font, YouTubeThumbs.fit(this.font, now, panel - 92), left + 90, y + 13, 0xFFF1F1F1, false);
         }
-
-        super.render(g, mouseX, mouseY, partialTick);
-    }
-
-    private String trim(String text, int maxWidth) {
-        if (this.font.width(text) <= maxWidth) return text;
-        String dots = "...";
-        int limit = maxWidth - this.font.width(dots);
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (this.font.width(sb.toString() + c) > limit) break;
-            sb.append(c);
-        }
-        return sb + dots;
     }
 
     @Override
