@@ -12,6 +12,10 @@ public final class ClientGui {
 
     /** Opens the menu on an app tab of the smart-TV home: YOUTUBE, VIDEOS, IMAGES or SETTINGS. */
     static void openScreenControls(String tab) {
+        if ("YOUTUBE".equalsIgnoreCase(tab)) {
+            Minecraft.getInstance().setScreen(new YouTubeGui());
+            return;
+        }
         ScreenGui.selectTab(tab);
         Minecraft.getInstance().setScreen(new ScreenGui());
     }

@@ -61,10 +61,11 @@ final class ScreenUiRenderer {
         double pos = ClientPlayback.positionSeconds();
         boolean paused = ClientPlayback.isPaused();
 
-        // light dim everywhere, darker bands at the top and bottom (like the YouTube player)
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, ch, 0x28000000, 0.001f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 30, 0x80000000, 0.0015f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 116, cw, ch - 116, 0x80000000, 0.0015f);
+        // subtle top & bottom translucent bands (no full-screen dim so the video stays clear like YouTube)
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 28, 0x80000000, 0.0012f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 28, cw, 1f, 0x28FFFFFF, 0.0014f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 118, cw, ch - 118, 0x88000000, 0.0012f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 118, cw, 1f, 0x22FFFFFF, 0.0014f);
 
         double hx = ScreenUi.hoverX(), hy = ScreenUi.hoverY();
         java.util.List<ScreenUi.Btn> buttons = ScreenUi.layout(cw);
@@ -72,14 +73,35 @@ final class ScreenUiRenderer {
             if (b.action() == ScreenUi.Action.SEEK) continue;
             boolean hover = hx >= b.x() && hx <= b.x() + b.w() && hy >= b.y() && hy <= b.y() + b.h();
             boolean big = b.action() == ScreenUi.Action.PLAY_PAUSE;
-            int color = hover ? 0xE05068C8 : big ? 0xB0000000 : 0xA034344A;
-            quad(vc, pose, ox, oy, oz, right, up, facing, k, b.x(), b.y(), b.w(), b.h(), color, 0.002f);
+            boolean skip = b.action() == ScreenUi.Action.BACK || b.action() == ScreenUi.Action.FWD;
+            boolean close = b.action() == ScreenUi.Action.CLOSE;
+            boolean activeToggle = (b.action() == ScreenUi.Action.LOOP && ScreenGui.lastLoop)
+                    || (b.action() == ScreenUi.Action.SOUND && ScreenContent.sound())
+                    || (b.action() == ScreenUi.Action.FIT && ScreenContent.fill());
+            int bg;
+            if (close) {
+                bg = hover ? 0xE8D63232 : 0x88242636;
+            } else if (big) {
+                bg = hover ? 0xE8E62117 : 0xA812131C;
+            } else if (skip) {
+                bg = hover ? 0xD03E4E9E : 0x88161826;
+            } else if (activeToggle) {
+                bg = hover ? 0xE84B66E0 : 0xC03248A8;
+            } else {
+                bg = hover ? 0xD0465078 : 0x881C1E2E;
+            }
+            int border = hover ? 0xB0FFFFFF : (activeToggle ? 0x907EA0FF : 0x38FFFFFF);
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, b.x() - 0.6f, b.y() - 0.6f, b.w() + 1.2f, b.h() + 1.2f, border, 0.0018f);
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, b.x(), b.y(), b.w(), b.h(), bg, 0.002f);
+            if (activeToggle) {
+                quad(vc, pose, ox, oy, oz, right, up, facing, k, b.x() + 2f, b.y() + b.h() - 1.5f, b.w() - 4f, 1.5f, 0xFF90B8FF, 0.0023f);
+            }
             if (big) {
                 float cx = b.x() + b.w() / 2f, cy = b.y() + b.h() / 2f;
                 if (paused) { // play triangle
                     for (int i = 0; i < 8; i++) {
                         float hh = 18f - i * 2.2f;
-                        quad(vc, pose, ox, oy, oz, right, up, facing, k, cx - 7f + i * 2f, cy - hh / 2f, 2f, hh, 0xFFFFFFFF, 0.0025f);
+                        quad(vc, pose, ox, oy, oz, right, up, facing, k, cx - 6f + i * 2f, cy - hh / 2f, 2f, hh, 0xFFFFFFFF, 0.0025f);
                     }
                 } else { // pause bars
                     quad(vc, pose, ox, oy, oz, right, up, facing, k, cx - 7f, cy - 9f, 5f, 18f, 0xFFFFFFFF, 0.0025f);
@@ -88,20 +110,22 @@ final class ScreenUiRenderer {
             }
         }
 
-        // progress bar
+        // progress bar (expands slightly when hovered like YouTube)
         float bx = ScreenUi.M, bw = cw - 2 * ScreenUi.M;
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, ScreenUi.BAR_Y, bw, 3f, 0xA0FFFFFF, 0.002f);
+        boolean barHover = hy >= ScreenUi.BAR_Y - 6 && hy <= ScreenUi.BAR_Y + 10 && hx >= bx && hx <= bx + bw;
+        float barH = barHover ? 4.5f : 3f;
+        float barY = barHover ? ScreenUi.BAR_Y - 0.75f : ScreenUi.BAR_Y;
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, barY, bw, barH, 0x66FFFFFF, 0.002f);
         if (video && dur > 0) {
             float frac = (float) Math.max(0.0, Math.min(1.0, pos / dur));
-            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, ScreenUi.BAR_Y, bw * frac, 3f, 0xFFFF0000, 0.0025f);
-            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx + bw * frac - 4f, ScreenUi.BAR_Y - 2.5f, 8f, 8f, 0xFFFF2020, 0.003f);
-            // preview marker where the pointer is on the bar
-            if (hy >= ScreenUi.BAR_Y - 6 && hy <= ScreenUi.BAR_Y + 10 && hx >= bx && hx <= bx + bw) {
-                quad(vc, pose, ox, oy, oz, right, up, facing, k, (float) hx - 1f, ScreenUi.BAR_Y - 3f, 2f, 9f, 0xFFFFFFFF, 0.0028f);
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, barY, bw * frac, barH, 0xFFFF1A1A, 0.0025f);
+            float knob = barHover ? 9.5f : 7.5f;
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx + bw * frac - knob / 2f, ScreenUi.BAR_Y + 1.5f - knob / 2f, knob, knob, 0xFFFF2A2A, 0.003f);
+            if (barHover) {
+                quad(vc, pose, ox, oy, oz, right, up, facing, k, (float) hx - 0.8f, ScreenUi.BAR_Y - 3f, 1.6f, 9f, 0xFFFFFFFF, 0.0028f);
             }
         } else if (video) {
-            // length unknown: a thin moving marker instead of a bar
-            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, ScreenUi.BAR_Y, bw * 0.02f, 3f, 0xFFFF0000, 0.0025f);
+            quad(vc, pose, ox, oy, oz, right, up, facing, k, bx, barY, bw * 0.03f, barH, 0xFFFF1A1A, 0.0025f);
         }
 
         // text: x right, y down (like a sign), z toward the viewer
@@ -119,19 +143,20 @@ final class ScreenUiRenderer {
             if (b.label().isEmpty()) continue;
             text(font, b.label(), b.x() + b.w() / 2f, b.y() + (b.h() - 8f) / 2f + 1f, 0xFFFFFFFF, pm, buffers, true);
         }
-        // title (the file / link) and channel (= the screen owner), right aligned like the YouTube player
         int maxChars = Math.max(8, (int) ((cw - 2 * ScreenUi.M - 112f) / 6f));
         String title = ScreenUi.shortSource(maxChars);
         String owner = be.ownerName().isEmpty() ? "VYNDRA" : be.ownerName();
         float rightEdge = cw - ScreenUi.M - 22f;
-        text(font, title, rightEdge - font.width(title), 6f, 0xFFFFFFFF, pm, buffers, false);
-        text(font, owner, rightEdge - font.width(owner), 17f, 0xFFB8C0E0, pm, buffers, false);
+        text(font, title, rightEdge - font.width(title), 5.5f, 0xFFFFFFFF, pm, buffers, false);
+        text(font, owner, rightEdge - font.width(owner), 16.5f, 0xFFB8C4E8, pm, buffers, false);
         if (video) {
             String time = ScreenUi.clock(pos) + (dur > 0 ? " / " + ScreenUi.clock(dur) : "");
-            text(font, time, ScreenUi.M, 146f, 0xFFFFFFFF, pm, buffers, false);
-            text(font, paused ? "Paused" : "Playing", cw - ScreenUi.M - font.width(paused ? "Paused" : "Playing"), 146f, 0xFFA8D8A8, pm, buffers, false);
+            text(font, time, ScreenUi.M, 145f, 0xFFFFFFFF, pm, buffers, false);
+            int volPct = Math.round(ScreenContent.volume() * 100f);
+            String state = (paused ? "Paused" : "Playing") + "  " + volPct + "%";
+            text(font, state, cw - ScreenUi.M - font.width(state), 145f, paused ? 0xFFFFD080 : 0xFFA8F0B0, pm, buffers, false);
         } else {
-            text(font, ScreenUi.status(), ScreenUi.M, 146f, 0xFFA8D8A8, pm, buffers, false);
+            text(font, ScreenUi.status(), ScreenUi.M, 145f, 0xFFA8E8B0, pm, buffers, false);
         }
         poseStack.popPose();
     }

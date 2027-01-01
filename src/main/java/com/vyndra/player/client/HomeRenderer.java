@@ -164,20 +164,24 @@ final class HomeRenderer {
         Canvas c = canvas(facing, rect);
         PoseStack.Pose pose = poseStack.last();
         VertexConsumer vc = buffers.getBuffer(RenderType.text(ScreenUiRenderer.WHITE));
-        // background: dark panel with a lighter top bar
-        q(vc, pose, c, 0, 0, c.cw, ScreenUi.CH, 0xFF0B0C16, 0.001f);
-        q(vc, pose, c, 0, 0, c.cw, 26, 0xFF14162A, 0.0015f);
-        q(vc, pose, c, 0, 26, c.cw, 1, 0xFF3B4170, 0.002f);
-        q(vc, pose, c, 0, ScreenUi.CH - 22, c.cw, 22, 0xFF10121F, 0.0015f);
+        // background: deep navy cinema panel with sleek top/bottom bars and subtle accent lines
+        q(vc, pose, c, 0, 0, c.cw, ScreenUi.CH, 0xFF0A0B14, 0.001f);
+        q(vc, pose, c, 0, 0, c.cw, 26, 0xFF14172C, 0.0015f);
+        q(vc, pose, c, 0, 26, c.cw, 1.5f, 0xFF4C63D2, 0.002f);
+        q(vc, pose, c, 0, ScreenUi.CH - 22, c.cw, 22, 0xFF0F1120, 0.0015f);
+        q(vc, pose, c, 0, ScreenUi.CH - 22, c.cw, 1f, 0x336F8BFF, 0.0018f);
 
         List<ScreenUi.HomeTile> tiles = ScreenUi.homeTiles(c.cw);
         for (ScreenUi.HomeTile t : tiles) {
             boolean hover = hoverX >= t.x() && hoverX <= t.x() + t.w() && hoverY >= t.y() && hoverY <= t.y() + t.h();
-            float grow = hover ? 3f : 0f;
+            float grow = hover ? 3.5f : 0f;
             q(vc, pose, c, t.x() - grow, t.y() - grow, t.w() + 2 * grow, t.h() + 2 * grow,
-                    hover ? 0xFF3F57B5 : 0xFF1E2036, 0.002f);
+                    hover ? 0xFF6B85FF : 0xFF282C4A, 0.002f);
             q(vc, pose, c, t.x() - grow + 1, t.y() - grow + 1, t.w() + 2 * grow - 2, t.h() + 2 * grow - 2,
-                    hover ? 0xFF2D3C85 : 0xFF181A2C, 0.0025f);
+                    hover ? 0xFF28377A : 0xFF15182B, 0.0025f);
+            if (hover) {
+                q(vc, pose, c, t.x() - grow + 4, t.y() + t.h() + grow - 2.5f, t.w() + 2 * grow - 8, 2f, 0xFF9AB4FF, 0.0028f);
+            }
             String[] px = icon(t.tile());
             float size = (t.w() - 16f + 2 * grow) / 12f;
             float x0 = t.x() - grow + (t.w() + 2 * grow - 12 * size) / 2f;

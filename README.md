@@ -243,3 +243,8 @@ Sound now comes from the nearest powered screen you can hear: it gets quieter wi
 - YouTube plays live (FFmpeg reads the links with the matching user agent); it downloads only if live playback fails or `streamDirect=false`.
 - The video stays visible and moving behind the on-screen controls.
 - Seeking no longer stops the old playback on the game thread and reuses the YouTube links.
+
+## 1.3.1 — C13: YouTube search and player polish
+- YouTube tile on the smart-TV home opens a search screen (type a name or paste a link).
+- Clearer player controls, bigger progress bar, volume and state shown on the screen.
+- Smart-TV home restyled.
