@@ -29,7 +29,7 @@ jobs:
       - name: Upload mod JAR
         uses: actions/upload-artifact@v4
         with:
-          name: vyndra-player-c17-youtube-${{ github.sha }}
+          name: vyndra-player-c19-list-${{ github.sha }}
           path: build/libs/vyndra_player-*.jar
           if-no-files-found: error
           retention-days: 14

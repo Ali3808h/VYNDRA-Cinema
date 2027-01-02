@@ -198,6 +198,7 @@ final class YouTubeGui extends Screen {
         if (button == 0 && dragged < 4 && index >= 0 && index == pressed) { // a tap, not a scroll
             ScreenEffects.click(1.1f);
             ClientPlayback.play(results.get(index).url(), ScreenGui.lastLoop);
+            YouTubeScreen.remember(results, shownQuery, index);
             YouTubeScreen.leave();
             onClose();
             return true;

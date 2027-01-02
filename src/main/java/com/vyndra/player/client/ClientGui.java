@@ -6,6 +6,8 @@ import net.minecraft.client.Minecraft;
 public final class ClientGui {
     private ClientGui() {}
 
+    private static long lastUse;
+
     public static void openScreenControls() {
         Minecraft.getInstance().setScreen(new ScreenGui());
     }
@@ -23,8 +25,16 @@ public final class ClientGui {
     public static void screenUse(net.minecraft.world.level.Level level, net.minecraft.core.BlockPos pos,
                                  net.minecraft.world.level.block.state.BlockState state,
                                  net.minecraft.world.phys.BlockHitResult hit) {
-        if (ScreenUi.isOpen()) ScreenUi.use(level, pos, state, hit, false);
-        else ScreenUi.hint();
+        long now = System.currentTimeMillis();
+        boolean held = now - lastUse < 210L; // a held button repeats: do not flicker the controls
+        lastUse = now;
+        if (ScreenUi.showsPlayer(level, pos, state)) {
+            if (!held) ScreenUi.use(level, pos, state, hit, true);
+        } else if (ScreenUi.isOpen()) {
+            ScreenUi.use(level, pos, state, hit, false);
+        } else {
+            ScreenUi.hint();
+        }
     }
 
     public static void remoteUse(net.minecraft.world.level.Level level) {

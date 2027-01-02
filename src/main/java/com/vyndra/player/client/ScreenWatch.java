@@ -45,6 +45,7 @@ final class ScreenWatch {
 
     static void tick(Minecraft mc) {
         info(mc);
+        ScreenUi.tick();
         if (ScreenContent.mode() != ScreenContent.Mode.IDLE && ScreenContent.spatial()) SoundSpot.update(mc);
         if (!mc.options.keyAttack.isDown()) attackReleased = true;
         // single-player pause screen: freeze the video and the sound too

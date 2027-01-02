@@ -174,13 +174,14 @@ final class YouTubeResolver {
             return new Result(data.get("hlsManifestUrl").getAsString(), null, "", 0, true);
         }
         // no point fetching a bigger picture than the screen shows
-        int limit = Math.max(360, Math.min(Math.min(720, ClientConfig.maxHeight()), ClientPlayback.height()));
+        int limit = Math.max(144, Math.min(Math.min(1080, ClientConfig.maxHeight()), ClientPlayback.height()));
         Found progressive = best(data, "formats", "video/mp4", limit, false, "avc1");
         if (progressive == null) progressive = best(data, "formats", "video/mp4", limit, false, null);
         // separate picture and sound files: sharper (up to the limit), but two downloads; avc1 (h264) decodes everywhere
         Found video = best(data, "adaptiveFormats", "video/mp4", limit, false, "avc1");
         Found audio = best(data, "adaptiveFormats", "audio/mp4", 0, true, null);
-        if (video != null && audio != null && (progressive == null || video.score() > progressive.score())) {
+        if (video != null && audio != null && (progressive == null || progressive.score() > limit
+                || (video.score() <= limit && video.score() > progressive.score()))) {
             String v = finish(video), a = finish(audio);
             if (v != null && a != null) return new Result(v, a, "", 0, false);
         }
@@ -191,11 +192,14 @@ final class YouTubeResolver {
         return null;
     }
 
-    /** The best link of one kind: highest picture height (or highest bitrate for sound) with a direct url. */
+    /**
+     * The best link of one kind: the highest quality up to the limit (or highest bitrate for sound). Quality is the
+     * shorter side, so an upright Short of 480x854 counts as 480p. If all are above the limit, the smallest one.
+     */
     private static Found best(JsonObject data, String key, String mimePrefix, int maxHeight, boolean byBitrate, String codec) {
         if (!data.has(key) || !data.get(key).isJsonArray()) return null;
         JsonArray list = data.getAsJsonArray(key);
-        Found found = null;
+        Found found = null, smallestAbove = null;
         for (JsonElement element : list) {
             if (!element.isJsonObject()) continue;
             JsonObject f = element.getAsJsonObject();
@@ -211,12 +215,18 @@ final class YouTubeResolver {
                 score = f.has("bitrate") ? f.get("bitrate").getAsLong() : 0;
             } else {
                 int height = f.has("height") ? f.get("height").getAsInt() : 0;
-                if (height > maxHeight) continue;
-                score = height;
+                int width = f.has("width") ? f.get("width").getAsInt() : 0;
+                score = width > 0 ? Math.min(width, height) : height;
+                if (score > maxHeight) {
+                    if (smallestAbove == null || score < smallestAbove.score()) {
+                        smallestAbove = new Found(direct, score, direct == null ? cipher : null);
+                    }
+                    continue;
+                }
             }
             if (found == null || score > found.score()) found = new Found(direct, score, direct == null ? cipher : null);
         }
-        return found;
+        return found != null ? found : smallestAbove;
     }
 
     /** Makes a picked format playable: solves its signature (protected links) and its speed parameter n. */

@@ -44,6 +44,22 @@ public final class ClientPlayback {
         height = clampEven(h, 90, ClientConfig.maxHeight());
     }
 
+    static final int[] QUALITIES = {144, 240, 360, 480, 720, 1080};
+
+    static void setQuality(int lines) {
+        setResolution((lines * 16 / 9 + 1) & ~1, lines);
+        youtubeLinks.clear(); // the links were picked for the old quality
+    }
+
+    /** Reopens the playing video at the same second (after a quality change). */
+    static void restartHere() {
+        Session s = session;
+        if (s == null || s.image || s.h == height) return;
+        boolean wasPaused = paused;
+        seekTo(positionSeconds());
+        if (wasPaused) pause();
+    }
+
     public static final int FPS = Math.max(5, Math.min(60, Integer.getInteger("vyndra.video.fps", 24)));
 
     private static int clampEven(int value, int min, int max) {
@@ -558,8 +574,8 @@ public final class ClientPlayback {
                 if (YouTubeResolver.isYouTube(resolved)) {
                     // YouTube page link: ask for the direct files once, keep cached copies under the page link
                     String page = resolved;
-                    Path whole = cacheTarget(page); // one file with picture and sound
-                    Path picture = cacheTarget(page + "&vyndra=picture");
+                    Path whole = cacheTarget(page + "&vyndra=whole" + h); // one file with picture and sound
+                    Path picture = cacheTarget(page + "&vyndra=picture" + h);
                     Path sound = cacheTarget(page + "&vyndra=audio");
                     if (isUsableCache(picture) && isUsableCache(sound)) {
                         resolved = picture.toString();
@@ -608,6 +624,7 @@ public final class ClientPlayback {
                 boolean streaming = streamUrl != null;
                 String inputSpec = streaming ? "pipe:0" : resolved;
                 boolean firstPass = true;
+                int suspicious = 0; // filter: pictures in a row that looked explicit
                 String localFile = streaming ? null : resolved;
                 if (!streaming && !image && !liveStream && knownDuration <= 0) probeDuration(ffmpeg[0], ffmpeg[1], resolved, source, agent);
 
@@ -663,10 +680,13 @@ public final class ClientPlayback {
                     while (!stopped) {
                         int read = in.readNBytes(back, 0, back.length);
                         if (read < back.length) break;
-                        if ((frames == 0 || frames % FPS == 0) && ContentFilter.scanEnabled()
-                                && ContentFilter.looksExplicit(back, w, h)) {
-                            blockedPicture = true;
-                            break;
+                        if ((image || frames % Math.max(1, FPS / 2) == 0) && ContentFilter.scanEnabled()) {
+                            suspicious = ContentFilter.looksExplicit(back, w, h) ? suspicious + 1 : 0;
+                            // one odd frame is not enough in a video: it has to stay for about three seconds
+                            if (suspicious >= (image ? 1 : 6)) {
+                                blockedPicture = true;
+                                break;
+                            }
                         }
                         double due = frames / (double) FPS;
                         boolean late = false;
@@ -784,9 +804,9 @@ public final class ClientPlayback {
 
 
         private String[] downloadYouTube(YouTubeResolver.Result found, String page) throws Exception {
-            if (found.audio() == null) return new String[] {download(found.video(), cacheTarget(page)), null};
+            if (found.audio() == null) return new String[] {download(found.video(), cacheTarget(page + "&vyndra=whole" + h)), null};
             String sound = download(found.audio(), cacheTarget(page + "&vyndra=audio"));
-            return new String[] {download(found.video(), cacheTarget(page + "&vyndra=picture")), sound};
+            return new String[] {download(found.video(), cacheTarget(page + "&vyndra=picture" + h)), sound};
         }
 
         private Path cacheTarget(String url) throws Exception {
@@ -1165,10 +1185,16 @@ public final class ClientPlayback {
             if (agent != null) command.addAll(List.of("-user_agent", agent));
         }
         if (seek > 0 && !image) command.addAll(List.of("-ss", String.format(Locale.ROOT, "%.3f", seek)));
-        command.addAll(List.of("-i", source, "-an", "-vf", filter));
+        // leave processor cores for the game: without this a seek decodes on all of them at once and it freezes
+        command.addAll(List.of("-threads", String.valueOf(decoderThreads(H)), "-i", source, "-an", "-vf", filter));
         if (image) command.addAll(List.of("-frames:v", "1"));
         command.addAll(List.of("-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"));
         return command;
+    }
+
+    private static int decoderThreads(int lines) {
+        int most = lines >= 720 ? 4 : 2; // HD cannot keep up on two cores
+        return Math.max(1, Math.min(most, Runtime.getRuntime().availableProcessors() - 2));
     }
 
     private static void prepareEnvironment(Map<String, String> environment, String libraryDirectory) {

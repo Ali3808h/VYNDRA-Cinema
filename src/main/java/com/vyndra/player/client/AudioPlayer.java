@@ -88,7 +88,7 @@ final class AudioPlayer {
                 command.add("-ss");
                 command.add(String.format(java.util.Locale.ROOT, "%.3f", startAt));
             }
-            command.addAll(List.of("-i", file, "-vn", "-sn", "-ac", spatial ? "1" : "2", "-ar", String.valueOf(RATE), "-f", "s16le", "pipe:1"));
+            command.addAll(List.of("-threads", "1", "-i", file, "-vn", "-sn", "-ac", spatial ? "1" : "2", "-ar", String.valueOf(RATE), "-f", "s16le", "pipe:1"));
             ProcessBuilder builder = new ProcessBuilder(command);
             if (libDir != null && !libDir.isEmpty()) {
                 Map<String, String> env = builder.environment();

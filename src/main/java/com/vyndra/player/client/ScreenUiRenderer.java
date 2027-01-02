@@ -58,14 +58,13 @@ final class ScreenUiRenderer {
 
         boolean video = ClientPlayback.active() && !ClientPlayback.isStill();
         double dur = ClientPlayback.duration();
-        double pos = ClientPlayback.positionSeconds();
+        double pos = Math.max(0.0, ClientPlayback.positionSeconds() + ScreenUi.pendingSeek());
+        if (dur > 0) pos = Math.min(pos, dur);
         boolean paused = ClientPlayback.isPaused();
 
         // subtle top & bottom translucent bands (no full-screen dim so the video stays clear like YouTube)
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 28, 0x80000000, 0.0012f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 28, cw, 1f, 0x28FFFFFF, 0.0014f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 118, cw, ch - 118, 0x88000000, 0.0012f);
-        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 118, cw, 1f, 0x22FFFFFF, 0.0014f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 0, cw, 26, 0x80000000, 0.0012f);
+        quad(vc, pose, ox, oy, oz, right, up, facing, k, 0, 132, cw, ch - 132, 0x88000000, 0.0012f);
 
         double hx = ScreenUi.hoverX(), hy = ScreenUi.hoverY();
         java.util.List<ScreenUi.Btn> buttons = ScreenUi.layout(cw);
@@ -74,14 +73,13 @@ final class ScreenUiRenderer {
             boolean hover = hx >= b.x() && hx <= b.x() + b.w() && hy >= b.y() && hy <= b.y() + b.h();
             boolean big = b.action() == ScreenUi.Action.PLAY_PAUSE;
             boolean skip = b.action() == ScreenUi.Action.BACK || b.action() == ScreenUi.Action.FWD;
-            boolean close = b.action() == ScreenUi.Action.CLOSE;
             boolean activeToggle = (b.action() == ScreenUi.Action.LOOP && ScreenGui.lastLoop)
                     || (b.action() == ScreenUi.Action.SOUND && ScreenContent.sound())
-                    || (b.action() == ScreenUi.Action.FIT && ScreenContent.fill());
+                    || (b.action() == ScreenUi.Action.FIT && ScreenContent.fill())
+                    || (b.action() == ScreenUi.Action.QUALITY && ScreenUi.qualityMenu())
+                    || (b.action() == ScreenUi.Action.QUALITY_PICK && b.label().equals(ClientPlayback.height() + "p"));
             int bg;
-            if (close) {
-                bg = hover ? 0xE8D63232 : 0x88242636;
-            } else if (big) {
+            if (big) {
                 bg = hover ? 0xE8E62117 : 0xA812131C;
             } else if (skip) {
                 bg = hover ? 0xD03E4E9E : 0x88161826;
@@ -143,20 +141,19 @@ final class ScreenUiRenderer {
             if (b.label().isEmpty()) continue;
             text(font, b.label(), b.x() + b.w() / 2f, b.y() + (b.h() - 8f) / 2f + 1f, 0xFFFFFFFF, pm, buffers, true);
         }
-        int maxChars = Math.max(8, (int) ((cw - 2 * ScreenUi.M - 112f) / 6f));
-        String title = ScreenUi.shortSource(maxChars);
+        float titleX = ScreenUi.M + 82f;
+        int room = (int) Math.max(0f, cw - titleX - ScreenUi.M - 52f);
         String owner = be.ownerName().isEmpty() ? "VYNDRA" : be.ownerName();
-        float rightEdge = cw - ScreenUi.M - 22f;
-        text(font, title, rightEdge - font.width(title), 5.5f, 0xFFFFFFFF, pm, buffers, false);
-        text(font, owner, rightEdge - font.width(owner), 16.5f, 0xFFB8C4E8, pm, buffers, false);
+        text(font, YouTubeThumbs.fit(font, ScreenUi.sourceName(), room), titleX, 5.5f, 0xFFFFFFFF, pm, buffers, false);
+        text(font, YouTubeThumbs.fit(font, owner, room), titleX, 16f, 0xFFB8C4E8, pm, buffers, false);
         if (video) {
             String time = ScreenUi.clock(pos) + (dur > 0 ? " / " + ScreenUi.clock(dur) : "");
-            text(font, time, ScreenUi.M, 145f, 0xFFFFFFFF, pm, buffers, false);
+            text(font, time, ScreenUi.M, 137f, 0xFFFFFFFF, pm, buffers, false);
             int volPct = Math.round(ScreenContent.volume() * 100f);
-            String state = (paused ? "Paused" : "Playing") + "  " + volPct + "%";
-            text(font, state, cw - ScreenUi.M - font.width(state), 145f, paused ? 0xFFFFD080 : 0xFFA8F0B0, pm, buffers, false);
+            String state = (ClientPlayback.loading() ? "Loading..." : paused ? "Paused" : "Playing") + "  " + volPct + "%";
+            text(font, state, cw - ScreenUi.M - font.width(state), 137f, paused ? 0xFFFFD080 : 0xFFA8F0B0, pm, buffers, false);
         } else {
-            text(font, ScreenUi.status(), ScreenUi.M, 145f, 0xFFA8E8B0, pm, buffers, false);
+            text(font, ScreenUi.status(), ScreenUi.M, 137f, 0xFFA8E8B0, pm, buffers, false);
         }
         poseStack.popPose();
     }

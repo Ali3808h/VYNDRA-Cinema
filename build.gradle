@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.vyndra'
-version = '1.6.0-c17-youtube'
+version = '1.8.0-c19-list'
 
 base {
     archivesName = 'vyndra_player'

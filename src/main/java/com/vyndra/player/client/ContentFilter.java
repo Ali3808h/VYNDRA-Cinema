@@ -237,7 +237,12 @@ public final class ContentFilter {
                 total++;
                 int max = Math.max(r, Math.max(g, b));
                 int min = Math.min(r, Math.min(g, b));
-                if (r > 95 && g > 40 && b > 20 && max - min > 15 && Math.abs(r - g) > 15 && r > g && r > b) skin++;
+                if (r > 95 && g > 40 && b > 20 && max - min > 15 && Math.abs(r - g) > 15 && r > g && r > b) {
+                    // second test on the colour alone: drops much of the sand, wood and orange light
+                    double cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+                    double cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+                    if (cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173) skin++;
+                }
             }
         }
         return total > 0 && (double) skin / (double) total > skinThreshold;

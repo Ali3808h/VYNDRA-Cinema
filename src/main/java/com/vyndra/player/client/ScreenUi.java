@@ -17,12 +17,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Touch menu drawn ON the screen itself. Right-click a powered screen (3x2 or bigger): the video pauses and the
- * menu appears; right-click a button to use it. Small / tall screens and unpowered screens open the normal menu.
+ * Touch menu drawn ON the screen itself. While something plays, a tap on empty space shows or hides the controls and
+ * two quick taps on the left / right side skip 10 seconds back / forward. Small / tall screens and unpowered screens open the normal menu.
  * The menu is per player (client side), like the playback.
  */
 final class ScreenUi {
-    enum Action { NONE, PLAY_PAUSE, BACK, FWD, SEEK, CLOSE, STOP, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, SETTINGS, FILES, HOME }
+    enum Action { NONE, PLAY_PAUSE, BACK, FWD, SEEK, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, QUALITY, QUALITY_PICK, SETTINGS, RESULTS, HOME }
 
     /** Apps on the smart-TV home screen. */
     enum Tile { YOUTUBE, VIDEOS, IMAGES, SETTINGS }
@@ -62,31 +62,50 @@ final class ScreenUi {
     // ---- layout (shared by drawing and clicking) ----
 
     /** Margin of the player overlay and the progress bar geometry (shared by drawing and clicking). */
-    static final float M = 8f, BAR_Y = 162f;
+    static final float M = 8f, BAR_Y = 150f;
 
     static List<Btn> layout(float cw) {
         List<Btn> list = new ArrayList<>();
         boolean still = ClientPlayback.isStill();
         boolean video = !still && ClientPlayback.active();
-        // top row: settings, apps, close
-        list.add(new Btn(Action.SETTINGS, "Settings", M, 6f, 48f, 16f));
-        list.add(new Btn(Action.FILES, "Apps", M + 52f, 6f, 32f, 16f));
-        list.add(new Btn(Action.HOME, "Home", M + 88f, 6f, 36f, 16f));
-        list.add(new Btn(Action.CLOSE, "X", cw - M - 16f, 6f, 16f, 16f));
+        // top row: where to go
+        list.add(new Btn(Action.RESULTS, "< Back", M, 5f, 40f, 16f));
+        list.add(new Btn(Action.HOME, "Home", M + 44f, 5f, 34f, 16f));
+        list.add(new Btn(Action.SETTINGS, "Settings", cw - M - 48f, 5f, 48f, 16f));
         // centre: back / play-pause / forward
-        if (video) {
+        if (video && qualityMenu) { // the choices take the place of the play buttons
+            float left = cw / 2f - 74f;
+            int i = 0;
+            for (int q : ClientPlayback.QUALITIES) {
+                if (q <= ClientConfig.maxHeight()) {
+                    list.add(new Btn(Action.QUALITY_PICK, q + "p", left + (i % 3) * 50f, 62f + (i / 3) * 24f, 48f, 20f));
+                    i++;
+                }
+            }
+        } else if (video) {
             list.add(new Btn(Action.BACK, "-10", cw / 2f - 72f, 72f, 36f, 36f));
             list.add(new Btn(Action.PLAY_PAUSE, "", cw / 2f - 22f, 68f, 44f, 44f));
             list.add(new Btn(Action.FWD, "+10", cw / 2f + 36f, 72f, 36f, 36f));
         }
-        // control row
-        float x = M, y = 122f, h = 14f, g = 4f;
-        list.add(new Btn(Action.VOL_DOWN, "Vol-", x, y, 26f, h)); x += 26f + g;
-        list.add(new Btn(Action.VOL_UP, "Vol+", x, y, 26f, h)); x += 26f + g;
-        list.add(new Btn(Action.SOUND, ScreenContent.sound() ? "Snd ON" : "Snd OFF", x, y, 40f, h)); x += 40f + g;
-        list.add(new Btn(Action.LOOP, ScreenGui.lastLoop ? "Loop ON" : "Loop OFF", x, y, 44f, h)); x += 44f + g;
-        list.add(new Btn(Action.FIT, ScreenContent.fill() ? "Fill" : "Fit", x, y, 28f, h)); x += 28f + g;
-        list.add(new Btn(Action.STOP, "Stop", x, y, 28f, h));
+        // under the progress bar: sound on the left, picture on the right
+        float y = 161f, h = 14f, g = 3f;
+        if (video) {
+            list.add(new Btn(Action.VOL_DOWN, "Vol-", M, y, 24f, h));
+            list.add(new Btn(Action.VOL_UP, "Vol+", M + 24f + g, y, 24f, h));
+            list.add(new Btn(Action.SOUND, ScreenContent.sound() ? "Sound" : "Muted", M + 2 * (24f + g), y, 38f, h));
+        }
+        float x = cw - M;
+        if (video) {
+            x -= 34f;
+            list.add(new Btn(Action.QUALITY, ClientPlayback.height() + "p", x, y, 34f, h));
+            x -= g;
+        }
+        x -= 26f;
+        list.add(new Btn(Action.FIT, ScreenContent.fill() ? "Fill" : "Fit", x, y, 26f, h));
+        if (video) {
+            x -= g + 32f;
+            list.add(new Btn(Action.LOOP, "Loop", x, y, 32f, h));
+        }
         // progress bar (only when the length is known)
         if (video && ClientPlayback.duration() > 0) {
             list.add(new Btn(Action.SEEK, "", M, BAR_Y - 6f, cw - 2 * M, 16f));
@@ -160,11 +179,19 @@ final class ScreenUi {
         return new double[] {su * canvasWidth(r), sy * CH};
     }
 
-    private static Action hitTest(double cx, double cy, ScreenGroups.Rect r) {
+    private static Btn buttonAt(double cx, double cy, ScreenGroups.Rect r) {
         for (Btn b : layout(canvasWidth(r))) {
-            if (cx >= b.x() && cx <= b.x() + b.w() && cy >= b.y() && cy <= b.y() + b.h()) return b.action();
+            if (cx >= b.x() && cx <= b.x() + b.w() && cy >= b.y() && cy <= b.y() + b.h()) return b;
         }
-        return Action.NONE;
+        return null;
+    }
+
+    private static void pickQuality(String label) {
+        ScreenEffects.click(1.0f);
+        qualityMenu = false;
+        pendingSeek = 0;
+        ClientPlayback.setQuality(Integer.parseInt(label.substring(0, label.length() - 1)));
+        ClientPlayback.restartHere();
     }
 
     // ---- interaction ----
@@ -212,14 +239,95 @@ final class ScreenUi {
                 ClientGui.openScreenControls();
                 return;
             }
-            if (hit.getDirection() != f) return; // clicked an edge or the back
-            openOn(f, pos, r);
-            return;
         }
-        if (hit.getDirection() != f) return;
+        if (hit.getDirection() != f) return; // clicked an edge or the back
         double[] c = canvasPoint(pos, f, hit.getLocation(), r);
         lastActive = System.currentTimeMillis();
-        handle(hitTest(c[0], c[1], r), c[0], canvasWidth(r));
+        // hidden buttons cannot be pressed, and the second tap of a skip never presses what the first one revealed
+        boolean secondTap = System.currentTimeMillis() - tapAt < DOUBLE_TAP_MS && tapSide != 0
+                && tapSide == side(c[0], canvasWidth(r));
+        Btn pressed = here && !secondTap ? buttonAt(c[0], c[1], r) : null;
+        Action action = pressed == null ? Action.NONE : pressed.action();
+        if (action != Action.NONE) {
+            tapAt = 0;
+            if (action == Action.QUALITY_PICK) pickQuality(pressed.label());
+            else handle(action, c[0], canvasWidth(r));
+        } else if (here && qualityMenu) {
+            qualityMenu = false; // a tap beside the choices only closes them
+        } else {
+            tapEmpty(f, pos, r, c[0]);
+        }
+    }
+
+    // ---- taps on empty space, and skipping ----
+
+    private static final long DOUBLE_TAP_MS = 500L;
+    private static long tapAt;
+    private static int tapSide;
+    private static boolean tapChain, openBeforeTap;
+    private static double pendingSeek;
+    private static long seekAt;
+    private static boolean qualityMenu;
+
+    static boolean qualityMenu() { return qualityMenu; }
+    private static String pendingSource = "";
+
+    /** True when a powered, big enough screen is showing something: then a plain tap controls it. */
+    static boolean showsPlayer(Level level, BlockPos pos, BlockState state) {
+        if (!state.hasProperty(ScreenBlock.FACING) || ScreenContent.mode() == ScreenContent.Mode.IDLE) return false;
+        com.vyndra.player.block.ScreenBlockEntity be = ClientAccess.entity(level, pos);
+        if (!ClientPlayback.isShared() && be != null && !ClientAccess.canControl(be)) return false;
+        return suitable(ScreenGroups.rectFor(level, pos, state.getValue(ScreenBlock.FACING)));
+    }
+
+    private static int side(double cx, float cw) {
+        return cx < cw * 0.38f ? -1 : cx > cw * 0.62f ? 1 : 0;
+    }
+
+    /** One tap shows / hides the controls; quick taps on a side skip 10 seconds each after the first. */
+    private static void tapEmpty(Direction f, BlockPos pos, ScreenGroups.Rect r, double cx) {
+        float cw = canvasWidth(r);
+        boolean video = ClientPlayback.canPause();
+        int side = video ? side(cx, cw) : 0;
+        long now = System.currentTimeMillis();
+        if (side != 0 && side == tapSide && now - tapAt < DOUBLE_TAP_MS) {
+            tapAt = now;
+            if (!tapChain) { // the first tap of the pair toggled the controls: put them back
+                tapChain = true;
+                if (openBeforeTap) openOn(f, pos, r);
+                else close();
+            }
+            ScreenEffects.click(1.3f);
+            queueSeek(side * 10.0);
+            return;
+        }
+        tapAt = now;
+        tapSide = side;
+        tapChain = false;
+        openBeforeTap = open;
+        if (open) close();
+        else openOn(f, pos, r);
+    }
+
+    /** Several quick skips become one jump, so FFmpeg is restarted only once. */
+    private static void queueSeek(double delta) {
+        if (!ClientPlayback.canPause()) return;
+        if (pendingSeek == 0) pendingSource = ClientPlayback.currentSource();
+        pendingSeek += delta;
+        seekAt = System.currentTimeMillis() + 450L;
+        ClientAccess.toast((pendingSeek > 0 ? "+" : "") + (int) pendingSeek + "s");
+    }
+
+    static double pendingSeek() { return pendingSeek; }
+
+    /** Client tick: applies the skips / the new quality after the presses have stopped. */
+    static void tick() {
+        long now = System.currentTimeMillis();
+        if (pendingSeek != 0 && now >= seekAt) {
+            double delta = pendingSeek;
+            pendingSeek = 0;
+            if (pendingSource.equals(ClientPlayback.currentSource())) ClientPlayback.seekBy(delta);
+        }
     }
 
     private static boolean hinted;
@@ -250,7 +358,7 @@ final class ScreenUi {
         Direction f = state.getValue(ScreenBlock.FACING);
         ScreenGroups.Rect r = ScreenGroups.rectFor(level, pos, f);
         boolean menuHere = matches(f, pos, r);
-        if (!menuHere && !sneaking) return false; // normal breaking
+        if (!menuHere && !sneaking && !showsPlayer(level, pos, state)) return false; // normal breaking
         if (!fresh) return true;                  // button still held down from before: ignore, do not break
         HitResult hr = Minecraft.getInstance().hitResult;
         if (hr instanceof BlockHitResult bhr && hr.getType() == HitResult.Type.BLOCK && bhr.getBlockPos().equals(pos)) {
@@ -271,7 +379,7 @@ final class ScreenUi {
         }
         Direction f = state.getValue(ScreenBlock.FACING);
         ScreenGroups.Rect r = ScreenGroups.rectFor(level, pos, f);
-        if (matches(f, pos, r) || sneaking) {
+        if (matches(f, pos, r) || sneaking || showsPlayer(level, pos, state)) {
             use(level, pos, state, hit, true);
             return true;
         }
@@ -280,6 +388,7 @@ final class ScreenUi {
 
     private static void openOn(Direction f, BlockPos pos, ScreenGroups.Rect r) {
         open = true;
+        qualityMenu = false;
         facing = f;
         plane = ScreenGeometry.coord(pos, f);
         uMin = r.uMin;
@@ -294,6 +403,7 @@ final class ScreenUi {
     static void close() {
         if (!open) return;
         open = false;
+        qualityMenu = false;
         hoverX = hoverY = -1;
         if (pausedByUi) {
             pausedByUi = false;
@@ -304,18 +414,13 @@ final class ScreenUi {
     private static void handle(Action action, double cx, float cw) {
         if (action != Action.NONE) ScreenEffects.click(1.0f);
         switch (action) {
-            case CLOSE -> close();
             case PLAY_PAUSE -> ClientPlayback.togglePause();
-            case BACK -> ClientPlayback.seekBy(-10.0);
-            case FWD -> ClientPlayback.seekBy(10.0);
+            case BACK -> queueSeek(-10.0);
+            case FWD -> queueSeek(10.0);
             case SEEK -> {
                 double frac = Math.max(0.0, Math.min(1.0, (cx - M) / (cw - 2 * M)));
+                pendingSeek = 0;
                 ClientPlayback.seekTo(frac * ClientPlayback.duration());
-            }
-            case STOP -> {
-                pausedByUi = false;
-                ClientPlayback.stop();
-                ClientAccess.toast("Stopped");
             }
             case LOOP -> {
                 ScreenGui.lastLoop = !ScreenGui.lastLoop;
@@ -328,15 +433,22 @@ final class ScreenUi {
                 ScreenContent.setSound(!ScreenContent.sound());
                 if (ScreenContent.sound()) ClientPlayback.soundTurnedOn();
             }
+            case QUALITY -> qualityMenu = !qualityMenu;
+            case QUALITY_PICK -> { } // handled with its label
             case SETTINGS -> {
                 close();
                 ClientGui.openScreenControls("SETTINGS");
             }
-            case FILES -> {
+            case RESULTS -> {
+                boolean youtube = YouTubeResolver.isYouTube(ClientPlayback.currentSource());
+                pendingSeek = 0;
                 close();
-                ClientGui.openScreenControls();
+                ClientPlayback.stop();
+                if (youtube) YouTubeScreen.openView();
+                else YouTubeScreen.leave();
             }
             case HOME -> {
+                pendingSeek = 0;
                 close();
                 ClientPlayback.stop();
                 YouTubeScreen.leave();
@@ -352,6 +464,10 @@ final class ScreenUi {
         double limit = mc.player != null && RemotePointer.holding(mc.player) ? 80 : 48;
         if (mc.player == null || mc.level != level || !rect.powered
                 || mc.player.distanceToSqr(anchor.getX() + 0.5, anchor.getY() + 0.5, anchor.getZ() + 0.5) > limit * limit) {
+            close();
+            return;
+        }
+        if (ScreenContent.mode() == ScreenContent.Mode.IDLE) { // the video ended: show the home screen again
             close();
             return;
         }
@@ -374,17 +490,14 @@ final class ScreenUi {
         if (hoverX < 0 && ClientPlayback.active() && System.currentTimeMillis() - lastActive > 5000L) close();
     }
 
-    static String shortSource(int maxChars) {
+    /** The title (YouTube) or file name of what plays. */
+    static String sourceName() {
         String s = ClientPlayback.currentSource();
         if (s.isEmpty()) return "Nothing playing";
         String title = ClientPlayback.title();
-        if (!title.isEmpty()) {
-            return YouTubeThumbs.visual(title.length() > maxChars ? title.substring(0, Math.max(1, maxChars - 3)) + "..." : title);
-        }
+        if (!title.isEmpty()) return title;
         int slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
-        String name = slash >= 0 && slash < s.length() - 1 ? s.substring(slash + 1) : s;
-        if (name.length() > maxChars) name = name.substring(0, Math.max(1, maxChars - 3)) + "...";
-        return name;
+        return slash >= 0 && slash < s.length() - 1 ? s.substring(slash + 1) : s;
     }
 
     static String status() {
