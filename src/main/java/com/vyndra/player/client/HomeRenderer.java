@@ -99,7 +99,11 @@ final class HomeRenderer {
         float ox = 0.5f - facing.getStepX() * front - right.getStepX() * 0.5f + up.getStepX() * 0.5f;
         float oy = 0.5f - facing.getStepY() * front - right.getStepY() * 0.5f + up.getStepY() * 0.5f;
         float oz = 0.5f - facing.getStepZ() * front - right.getStepZ() * 0.5f + up.getStepZ() * 0.5f;
-        return new Canvas(ox, oy, oz, right, up, facing, rect.height() / ScreenUi.CH, ScreenUi.canvasWidth(rect));
+        float left = ScreenUi.offsetX(rect), top = ScreenUi.offsetY(rect);
+        ox += right.getStepX() * left - up.getStepX() * top;
+        oy += right.getStepY() * left - up.getStepY() * top;
+        oz += right.getStepZ() * left - up.getStepZ() * top;
+        return new Canvas(ox, oy, oz, right, up, facing, ScreenUi.scale(rect), ScreenUi.canvasWidth(rect));
     }
 
     private static void q(VertexConsumer vc, PoseStack.Pose pose, Canvas c, float x, float y, float w, float h, int argb, float lift) {
@@ -171,6 +175,8 @@ final class HomeRenderer {
         q(vc, pose, c, 0, ScreenUi.CH - 22, c.cw, 22, 0xFF0F1120, 0.0015f);
         q(vc, pose, c, 0, ScreenUi.CH - 22, c.cw, 1f, 0x336F8BFF, 0.0018f);
 
+        q(vc, pose, c, ScreenUi.powerX(c.cw), ScreenUi.POWER_Y, ScreenUi.POWER_W, ScreenUi.POWER_H,
+                ScreenUi.homePowerHit(hoverX, hoverY, c.cw) ? 0xFFD63232 : 0xFF7A2020, 0.002f);
         List<ScreenUi.HomeTile> tiles = ScreenUi.homeTiles(c.cw);
         for (ScreenUi.HomeTile t : tiles) {
             boolean hover = hoverX >= t.x() && hoverX <= t.x() + t.w() && hoverY >= t.y() && hoverY <= t.y() + t.h();
@@ -204,6 +210,8 @@ final class HomeRenderer {
             for (ScreenUi.HomeTile t : tiles) {
                 ScreenUiRenderer.text(font, t.label(), t.x() + t.w() / 2f, t.y() + t.h() - 13f, 0xFFFFFFFF, pm, buffers, true);
             }
+            ScreenUiRenderer.text(font, "Off", ScreenUi.powerX(c.cw) + ScreenUi.POWER_W / 2f, ScreenUi.POWER_Y + 4f,
+                    0xFFFFFFFF, pm, buffers, true);
             ScreenUiRenderer.text(font, "Point and click an app", c.cw / 2f, ScreenUi.CH - 15f, 0xFF77809E, pm, buffers, true);
         });
     }

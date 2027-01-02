@@ -17,6 +17,8 @@ import net.minecraft.world.level.block.BaseEntityBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -42,10 +44,11 @@ public class ScreenBlock extends BaseEntityBlock {
         return !REQUIRE_POWER || state.getValue(POWERED);
     }
 
-    /** A panel is lit when it has redstone power (if required) and was not switched off with the remote. */
+    /** A panel is lit by redstone or by energy from other mods, unless it was switched off with the remote. */
     public static boolean panelOn(net.minecraft.world.level.Level level, BlockPos pos, BlockState state) {
-        if (!isOn(state)) return false;
-        return !(level.getBlockEntity(pos) instanceof ScreenBlockEntity be) || !be.isForcedOff();
+        if (!state.hasProperty(POWERED)) return false;
+        if (!(level.getBlockEntity(pos) instanceof ScreenBlockEntity be)) return isOn(state);
+        return (isOn(state) || be.isFed()) && !be.isForcedOff();
     }
 
     private static final VoxelShape NORTH = Block.box(0, 0, 14, 16, 16, 16);
@@ -166,6 +169,12 @@ public class ScreenBlock extends BaseEntityBlock {
     protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean movedByPiston) {
         super.onRemove(state, level, pos, newState, movedByPiston);
         ScreenGroups.invalidate();
+    }
+
+    @Override
+    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
+        return level.isClientSide ? null
+                : createTickerHelper(type, ModRegistry.SCREEN_BE.get(), ScreenBlockEntity::serverTick);
     }
 
     @Override

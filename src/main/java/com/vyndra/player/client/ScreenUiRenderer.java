@@ -45,13 +45,18 @@ final class ScreenUiRenderer {
         Direction up = ScreenGeometry.up(facing);
         float ch = ScreenUi.CH;
         float cw = ScreenUi.canvasWidth(rect);
-        float k = rect.height() / ch; // blocks per canvas unit
+        float k = ScreenUi.scale(rect); // blocks per canvas unit
 
         // top-left corner of the whole screen, in this block's local coordinates
         float front = ScreenRenderer.frontOffset();
         float ox = 0.5f - facing.getStepX() * front - right.getStepX() * 0.5f + up.getStepX() * 0.5f;
         float oy = 0.5f - facing.getStepY() * front - right.getStepY() * 0.5f + up.getStepY() * 0.5f;
         float oz = 0.5f - facing.getStepZ() * front - right.getStepZ() * 0.5f + up.getStepZ() * 0.5f;
+
+        float left = ScreenUi.offsetX(rect), top = ScreenUi.offsetY(rect);
+        ox += right.getStepX() * left - up.getStepX() * top;
+        oy += right.getStepY() * left - up.getStepY() * top;
+        oz += right.getStepZ() * left - up.getStepZ() * top;
 
         PoseStack.Pose pose = poseStack.last();
         VertexConsumer vc = buffers.getBuffer(RenderType.text(WHITE));
@@ -74,12 +79,14 @@ final class ScreenUiRenderer {
             boolean big = b.action() == ScreenUi.Action.PLAY_PAUSE;
             boolean skip = b.action() == ScreenUi.Action.BACK || b.action() == ScreenUi.Action.FWD;
             boolean activeToggle = (b.action() == ScreenUi.Action.LOOP && ScreenGui.lastLoop)
-                    || (b.action() == ScreenUi.Action.SOUND && ScreenContent.sound())
+                    || (b.action() == ScreenUi.Action.SOUND && ScreenContent.sound() && !ScreenContent.muted())
                     || (b.action() == ScreenUi.Action.FIT && ScreenContent.fill())
                     || (b.action() == ScreenUi.Action.QUALITY && ScreenUi.qualityMenu())
                     || (b.action() == ScreenUi.Action.QUALITY_PICK && b.label().equals(ClientPlayback.height() + "p"));
             int bg;
-            if (big) {
+            if (b.action() == ScreenUi.Action.POWER) {
+                bg = hover ? 0xE8D63232 : 0xA87A2020;
+            } else if (big) {
                 bg = hover ? 0xE8E62117 : 0xA812131C;
             } else if (skip) {
                 bg = hover ? 0xD03E4E9E : 0x88161826;
@@ -142,7 +149,7 @@ final class ScreenUiRenderer {
             text(font, b.label(), b.x() + b.w() / 2f, b.y() + (b.h() - 8f) / 2f + 1f, 0xFFFFFFFF, pm, buffers, true);
         }
         float titleX = ScreenUi.M + 82f;
-        int room = (int) Math.max(0f, cw - titleX - ScreenUi.M - 52f);
+        int room = (int) Math.max(0f, cw - titleX - ScreenUi.M - 82f);
         String owner = be.ownerName().isEmpty() ? "VYNDRA" : be.ownerName();
         text(font, YouTubeThumbs.fit(font, ScreenUi.sourceName(), room), titleX, 5.5f, 0xFFFFFFFF, pm, buffers, false);
         text(font, YouTubeThumbs.fit(font, owner, room), titleX, 16f, 0xFFB8C4E8, pm, buffers, false);

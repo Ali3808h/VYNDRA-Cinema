@@ -180,7 +180,11 @@ final class YouTubeScreen {
         float ox = 0.5f - facing.getStepX() * front - right.getStepX() * 0.5f + up.getStepX() * 0.5f;
         float oy = 0.5f - facing.getStepY() * front - right.getStepY() * 0.5f + up.getStepY() * 0.5f;
         float oz = 0.5f - facing.getStepZ() * front - right.getStepZ() * 0.5f + up.getStepZ() * 0.5f;
-        return new Canvas(ox, oy, oz, right, up, facing, rect.height() / CH, ScreenUi.canvasWidth(rect));
+        float left = ScreenUi.offsetX(rect), top = ScreenUi.offsetY(rect);
+        ox += right.getStepX() * left - up.getStepX() * top;
+        oy += right.getStepY() * left - up.getStepY() * top;
+        oz += right.getStepZ() * left - up.getStepZ() * top;
+        return new Canvas(ox, oy, oz, right, up, facing, ScreenUi.scale(rect), ScreenUi.canvasWidth(rect));
     }
 
     private static void q(VertexConsumer vc, PoseStack.Pose pose, Canvas c, float x, float y, float w, float h, int argb, float lift) {

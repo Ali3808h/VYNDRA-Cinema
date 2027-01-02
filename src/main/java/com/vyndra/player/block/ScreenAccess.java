@@ -135,8 +135,8 @@ public final class ScreenAccess {
                 boolean off = !aimed.isForcedOff();
                 for (ScreenBlockEntity be : panels) be.setForcedOff(off);
                 player.displayClientMessage(Component.literal(off
-                        ? "[VYNDRA] Screen switched OFF with the remote."
-                        : "[VYNDRA] Screen switched ON with the remote (it still needs redstone power)."), true);
+                        ? "[VYNDRA] Screen switched OFF. Press it with the Remote to turn it on."
+                        : "[VYNDRA] Screen switched ON (it still needs power)."), true);
             }
             default -> { }
         }

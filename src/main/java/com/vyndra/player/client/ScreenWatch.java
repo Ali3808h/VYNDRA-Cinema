@@ -43,6 +43,23 @@ final class ScreenWatch {
         }
     }
 
+    /** True when at least one powered screen is close enough to play on. */
+    static boolean powerNear(Minecraft mc) {
+        Level level = mc.level;
+        if (level == null || mc.player == null) return false;
+        double limit = RANGE * RANGE;
+        for (BlockPos pos : ScreenRegistry.all()) {
+            if (mc.player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > limit) continue;
+            BlockState state = level.getBlockState(pos);
+            if (!state.is(ModRegistry.SCREEN.get())) {
+                ScreenRegistry.remove(pos); // broken or replaced
+                continue;
+            }
+            if (ScreenGroups.rectFor(level, pos, state.getValue(ScreenBlock.FACING)).powered) return true;
+        }
+        return false;
+    }
+
     static void tick(Minecraft mc) {
         info(mc);
         ScreenUi.tick();
@@ -63,24 +80,8 @@ final class ScreenWatch {
         counter = 0;
         if (ScreenContent.mode() == ScreenContent.Mode.IDLE || ClientPlayback.isPaused() || ScreenUi.isOpen()) return;
         if (ClientPlayback.playingForMs() < 4000) return; // give a new playback time to start
-        Level level = mc.level;
-        if (level == null || mc.player == null) return;
-
-        boolean found = false;
-        double limit = RANGE * RANGE;
-        for (BlockPos pos : ScreenRegistry.all()) {
-            if (mc.player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5) > limit) continue;
-            BlockState state = level.getBlockState(pos);
-            if (!state.is(ModRegistry.SCREEN.get())) {
-                ScreenRegistry.remove(pos); // broken or replaced
-                continue;
-            }
-            if (ScreenGroups.rectFor(level, pos, state.getValue(ScreenBlock.FACING)).powered) {
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
+        if (mc.level == null || mc.player == null) return;
+        if (!powerNear(mc)) {
             ClientPlayback.stop();
             mc.player.displayClientMessage(Component.literal("[VYNDRA] No powered screen nearby - playback stopped."), true);
         }

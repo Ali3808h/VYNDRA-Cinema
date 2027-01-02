@@ -115,6 +115,10 @@ public final class ClientPlayback {
     public static boolean isShared() { return sharedContent; }
 
     public static void play(String source, boolean loop) {
+        if (!ScreenWatch.powerNear(Minecraft.getInstance())) {
+            chat("[VYNDRA] No powered screen nearby - connect power first.");
+            return;
+        }
         play(source, loop, false, 0.0);
         sharedContent = false;
     }

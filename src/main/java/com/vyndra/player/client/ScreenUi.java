@@ -22,7 +22,7 @@ import java.util.Locale;
  * The menu is per player (client side), like the playback.
  */
 final class ScreenUi {
-    enum Action { NONE, PLAY_PAUSE, BACK, FWD, SEEK, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, QUALITY, QUALITY_PICK, SETTINGS, RESULTS, HOME }
+    enum Action { NONE, PLAY_PAUSE, BACK, FWD, SEEK, LOOP, FIT, VOL_DOWN, VOL_UP, SOUND, QUALITY, QUALITY_PICK, SETTINGS, RESULTS, HOME, POWER }
 
     /** Apps on the smart-TV home screen. */
     enum Tile { YOUTUBE, VIDEOS, IMAGES, SETTINGS }
@@ -55,9 +55,20 @@ final class ScreenUi {
                 && r.uMin == uMin && r.uMax == uMax && r.vMin == vMin && r.vMax == vMax;
     }
 
+    /** Never narrower than the buttons need: tall and small screens get the canvas fitted inside them. */
     static float canvasWidth(ScreenGroups.Rect r) {
-        return CH * r.width() / (float) r.height();
+        return CH * Math.max(1.5f, Math.min(3.2f, r.width() / (float) r.height()));
     }
+
+    /** Blocks per canvas unit. */
+    static float scale(ScreenGroups.Rect r) {
+        return Math.min(r.height() / CH, r.width() / canvasWidth(r));
+    }
+
+    /** Where the canvas starts inside the screen, in blocks from its left / top edge. */
+    static float offsetX(ScreenGroups.Rect r) { return (r.width() - canvasWidth(r) * scale(r)) / 2f; }
+
+    static float offsetY(ScreenGroups.Rect r) { return (r.height() - CH * scale(r)) / 2f; }
 
     // ---- layout (shared by drawing and clicking) ----
 
@@ -72,6 +83,7 @@ final class ScreenUi {
         list.add(new Btn(Action.RESULTS, "< Back", M, 5f, 40f, 16f));
         list.add(new Btn(Action.HOME, "Home", M + 44f, 5f, 34f, 16f));
         list.add(new Btn(Action.SETTINGS, "Settings", cw - M - 48f, 5f, 48f, 16f));
+        list.add(new Btn(Action.POWER, "Off", cw - M - 78f, 5f, 26f, 16f));
         // centre: back / play-pause / forward
         if (video && qualityMenu) { // the choices take the place of the play buttons
             float left = cw / 2f - 74f;
@@ -92,7 +104,7 @@ final class ScreenUi {
         if (video) {
             list.add(new Btn(Action.VOL_DOWN, "Vol-", M, y, 24f, h));
             list.add(new Btn(Action.VOL_UP, "Vol+", M + 24f + g, y, 24f, h));
-            list.add(new Btn(Action.SOUND, ScreenContent.sound() ? "Sound" : "Muted", M + 2 * (24f + g), y, 38f, h));
+            list.add(new Btn(Action.SOUND, ScreenContent.sound() && !ScreenContent.muted() ? "Sound" : "Muted", M + 2 * (24f + g), y, 38f, h));
         }
         float x = cw - M;
         if (video) {
@@ -119,10 +131,9 @@ final class ScreenUi {
         return h > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", h, m, sec) : String.format(Locale.ROOT, "%d:%02d", m, sec);
     }
 
-    /** True when the whole screen is big enough (and powered) for the on-screen menu and the home screen. */
+    /** True when the screen can show the home screen and the on-screen controls: any powered screen. */
     static boolean suitable(ScreenGroups.Rect r) {
-        float aspect = r.width() / (float) r.height();
-        return r.powered && r.width() >= 3 && r.height() >= 2 && aspect >= 1.2f && aspect <= 3.2f;
+        return r.powered;
     }
 
     static List<HomeTile> homeTiles(float cw) {
@@ -174,9 +185,9 @@ final class ScreenUi {
         double b = dx * up.getStepX() + dy * up.getStepY() + dz * up.getStepZ();
         int u = ScreenGeometry.coord(pos, right);
         int v = ScreenGeometry.coord(pos, up);
-        double su = (u - r.uMin + a + 0.5) / r.width();
-        double sy = (r.vMax - v + 0.5 - b) / r.height();
-        return new double[] {su * canvasWidth(r), sy * CH};
+        double blocksX = u - r.uMin + a + 0.5;
+        double blocksY = r.vMax - v + 0.5 - b;
+        return new double[] {(blocksX - offsetX(r)) / scale(r), (blocksY - offsetY(r)) / scale(r)};
     }
 
     private static Btn buttonAt(double cx, double cy, ScreenGroups.Rect r) {
@@ -212,17 +223,27 @@ final class ScreenUi {
                 ClientAccess.denied(owned);
                 return;
             }
+            if (turnOnWithRemote(level, pos)) return;
+            if (!r.powered) { // no electricity: no menu and no playback
+                close();
+                ClientAccess.toast("The screen has no power");
+                return;
+            }
             ClientAccess.claimIfFree(level, pos, r);
             ClientAccess.setTarget(pos, r);
-            boolean suitable = suitable(r);
             close();
-            if (suitable && ScreenContent.mode() == ScreenContent.Mode.IDLE) {
+            if (ScreenContent.mode() == ScreenContent.Mode.IDLE) {
                 // smart-TV home screen: click an app tile
                 if (hit.getDirection() != f) return;
                 double[] c = canvasPoint(pos, f, hit.getLocation(), r);
                 if (YouTubeScreen.viewOpen()) { // the YouTube results page is on the screen
                     ScreenEffects.click(1.0f);
                     YouTubeScreen.click(c[0], c[1], canvasWidth(r));
+                    return;
+                }
+                if (homePowerHit(c[0], c[1], canvasWidth(r))) {
+                    ScreenEffects.click(1.0f);
+                    switchOff(level, pos);
                     return;
                 }
                 Tile tile = homeHit(c[0], c[1], r);
@@ -233,10 +254,6 @@ final class ScreenUi {
                     ScreenEffects.click(1.2f);
                     ClientGui.openScreenControls(tile.name());
                 }
-                return;
-            }
-            if (!suitable) {
-                ClientGui.openScreenControls();
                 return;
             }
         }
@@ -257,6 +274,41 @@ final class ScreenUi {
         } else {
             tapEmpty(f, pos, r, c[0]);
         }
+    }
+
+    // ---- the screen's own power switch ----
+
+    /** The "Off" button on the home screen, bottom right. */
+    static final float POWER_W = 30f, POWER_H = 16f, POWER_Y = CH - 19f;
+
+    static float powerX(float cw) { return cw - POWER_W - 5f; }
+
+    static boolean homePowerHit(double cx, double cy, float cw) {
+        return cx >= powerX(cw) && cx <= powerX(cw) + POWER_W && cy >= POWER_Y && cy <= POWER_Y + POWER_H;
+    }
+
+    private static long switchedAt;
+
+    /** A switched-off screen uses no energy; only this press is sent. */
+    private static void switchOff(Level level, BlockPos pos) {
+        switchedAt = System.currentTimeMillis();
+        pendingSeek = 0;
+        close();
+        ClientPlayback.stop();
+        YouTubeScreen.leave();
+        RemoteKeys.togglePower(level, pos);
+    }
+
+    /** Pressing a switched-off screen with the remote turns it on again. */
+    private static boolean turnOnWithRemote(Level level, BlockPos pos) {
+        Minecraft mc = Minecraft.getInstance();
+        com.vyndra.player.block.ScreenBlockEntity be = ClientAccess.entity(level, pos);
+        if (mc.player == null || be == null || !be.isForcedOff() || !RemotePointer.holding(mc.player)) return false;
+        if (System.currentTimeMillis() - switchedAt > 600L) { // not twice before the server has answered
+            switchedAt = System.currentTimeMillis();
+            RemoteKeys.togglePower(level, pos);
+        }
+        return true;
     }
 
     // ---- taps on empty space, and skipping ----
@@ -379,6 +431,7 @@ final class ScreenUi {
         }
         Direction f = state.getValue(ScreenBlock.FACING);
         ScreenGroups.Rect r = ScreenGroups.rectFor(level, pos, f);
+        if (!sneaking && turnOnWithRemote(level, pos)) return true;
         if (matches(f, pos, r) || sneaking || showsPlayer(level, pos, state)) {
             use(level, pos, state, hit, true);
             return true;
@@ -428,10 +481,15 @@ final class ScreenUi {
             }
             case FIT -> ScreenContent.setFill(!ScreenContent.fill());
             case VOL_DOWN -> ScreenContent.setVolume(Math.round(ScreenContent.volume() * 10) / 10f - 0.1f);
-            case VOL_UP -> ScreenContent.setVolume(Math.round(ScreenContent.volume() * 10) / 10f + 0.1f);
+            case VOL_UP -> {
+                ScreenContent.setMuted(false);
+                ScreenContent.setVolume(Math.round(ScreenContent.volume() * 10) / 10f + 0.1f);
+            }
             case SOUND -> {
-                ScreenContent.setSound(!ScreenContent.sound());
-                if (ScreenContent.sound()) ClientPlayback.soundTurnedOn();
+                boolean on = ScreenContent.sound() && !ScreenContent.muted();
+                ScreenContent.setSound(!on);
+                ScreenContent.setMuted(false); // the remote's mute is undone by this button too
+                if (!on) ClientPlayback.soundTurnedOn();
             }
             case QUALITY -> qualityMenu = !qualityMenu;
             case QUALITY_PICK -> { } // handled with its label
@@ -446,6 +504,10 @@ final class ScreenUi {
                 ClientPlayback.stop();
                 if (youtube) YouTubeScreen.openView();
                 else YouTubeScreen.leave();
+            }
+            case POWER -> {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc.level != null) switchOff(mc.level, anchor);
             }
             case HOME -> {
                 pendingSeek = 0;

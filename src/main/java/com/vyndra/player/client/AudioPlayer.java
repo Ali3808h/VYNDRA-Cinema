@@ -126,6 +126,7 @@ final class AudioPlayer {
 
             byte[] chunk = new byte[CHUNK];
             ByteBuffer direct = ByteBuffer.allocateDirect(CHUNK);
+            long physicsAt = 0;
             InputStream in = p.getInputStream();
             boolean ended = false;
             int frameBytes = spatial ? 2 : 4;
@@ -154,6 +155,10 @@ final class AudioPlayer {
                 clockAt = System.nanoTime();
                 float g = gain();
                 if (spatial && SoundSpot.valid) {
+                    if (System.nanoTime() - physicsAt > 250_000_000L) { // walls change as you walk
+                        physicsAt = System.nanoTime();
+                        SoundPhysicsBridge.apply(source, SoundSpot.wx, SoundSpot.wy, SoundSpot.wz);
+                    }
                     AL10.alSource3f(source, AL10.AL_POSITION, SoundSpot.rx, SoundSpot.ry, SoundSpot.rz);
                     g *= SoundSpot.factor;
                 }

@@ -39,7 +39,7 @@ public final class ScreenContent {
     public static void setMuted(boolean value) { muted = value; }
 
     /** What the speakers use: 0 while muted. */
-    public static float effectiveVolume() { return muted ? 0f : volume; }
+    public static float effectiveVolume() { return muted || !sound ? 0f : volume; }
 
     public static float volume() { return volume; }
 

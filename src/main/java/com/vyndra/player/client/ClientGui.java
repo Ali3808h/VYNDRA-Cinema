@@ -9,6 +9,7 @@ public final class ClientGui {
     private static long lastUse;
 
     public static void openScreenControls() {
+        ScreenGui.showAllTabs();
         Minecraft.getInstance().setScreen(new ScreenGui());
     }
 

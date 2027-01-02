@@ -44,6 +44,8 @@ public class ScreenGui extends Screen {
     private static final int ROW = 24;
 
     private static Tab tab = Tab.VIDEOS;
+    /** true when opened from a home-screen app: only that app's page, without the tabs. */
+    private static boolean single;
     private static String lastSource = "";
     static boolean lastLoop = false;
     private static boolean shareMode = false;
@@ -79,6 +81,7 @@ public class ScreenGui extends Screen {
 
     /** Called by the smart-TV home screen: which app tab to show first. */
     static void selectTab(String name) {
+        single = true;
         try {
             tab = Tab.valueOf(name);
         } catch (IllegalArgumentException unknown) {
@@ -86,6 +89,24 @@ public class ScreenGui extends Screen {
         }
         page = 0;
         scroll = 0;
+    }
+
+    /** Opened from the remote or an unpowered screen: the full menu with every tab. */
+    static void showAllTabs() { single = false; }
+
+    @Override
+    public void tick() {
+        super.tick();
+        Minecraft mc = Minecraft.getInstance();
+        net.minecraft.core.BlockPos pos = ClientAccess.targetPos;
+        if (mc.level == null || pos == null) return;
+        net.minecraft.world.level.block.state.BlockState state = mc.level.getBlockState(pos);
+        if (!state.is(com.vyndra.player.block.ModRegistry.SCREEN.get())) return;
+        if (!com.vyndra.player.block.ScreenGroups.rectFor(mc.level, pos,
+                state.getValue(com.vyndra.player.block.ScreenBlock.FACING)).powered) {
+            ClientAccess.toast("The screen has no power");
+            onClose();
+        }
     }
 
     /** Glass look: the world (and the video on the screen) stays visible behind the menu. */
@@ -154,15 +175,29 @@ public class ScreenGui extends Screen {
         boolean settings = tab == Tab.SETTINGS;
         int arrows = settings ? 48 : 0;
         int tabW = (w - arrows - 12) / 4;
-        addTab("YouTube", Tab.YOUTUBE, x, tabsY, tabW);
-        addTab("Videos", Tab.VIDEOS, x + tabW + 4, tabsY, tabW);
-        addTab("Images", Tab.IMAGES, x + 2 * (tabW + 4), tabsY, tabW);
-        addTab("Settings", Tab.SETTINGS, x + 3 * (tabW + 4), tabsY, tabW);
+        if (single) { // the app's own name instead of the tabs
+            FlatButton title = flat(tabName(), b -> { }, x, tabsY, w - arrows, 20);
+            title.selected = true;
+        } else {
+            addTab("YouTube", Tab.YOUTUBE, x, tabsY, tabW);
+            addTab("Videos", Tab.VIDEOS, x + tabW + 4, tabsY, tabW);
+            addTab("Images", Tab.IMAGES, x + 2 * (tabW + 4), tabsY, tabW);
+            addTab("Settings", Tab.SETTINGS, x + 3 * (tabW + 4), tabsY, tabW);
+        }
 
         viewTop = tabsY + 26;
         viewBottom = panelY + panelH - 6;
         if (settings) buildSettings(x, w);
         else buildBrowser(x, viewTop, w);
+    }
+
+    private static String tabName() {
+        return switch (tab) {
+            case YOUTUBE -> "YouTube";
+            case VIDEOS -> "Videos";
+            case IMAGES -> "Images";
+            case SETTINGS -> "Settings";
+        };
     }
 
     private void addTab(String label, Tab target, int x, int y, int w) {
@@ -194,6 +229,10 @@ public class ScreenGui extends Screen {
         y += 24;
 
         int quarter = (w - 12) / 4;
+        if (tab == Tab.IMAGES) {
+            flat("Show", b -> play(), x, y, (w - 4) / 2, 20);
+            flat("Clear", b -> stopPressed(), x + (w - 4) / 2 + 4, y, (w - 4) / 2, 20);
+        } else {
         flat("Play", b -> play(), x, y, quarter, 20);
         flat(pauseLabel(), b -> {
             if (ClientPlayback.isPaused()) ClientPlayback.resume();
@@ -206,6 +245,7 @@ public class ScreenGui extends Screen {
             ClientPlayback.setLoop(lastLoop);
             b.setMessage(Component.literal(loopLabel()));
         }, x + 3 * (quarter + 4), y, quarter, 20);
+        }
         y += 24;
         labelY = y;
         y += 14;

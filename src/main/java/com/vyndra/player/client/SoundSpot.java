@@ -24,6 +24,8 @@ final class SoundSpot {
 
     static volatile boolean valid;
     static volatile float rx, ry, rz, factor = 1f;
+    /** The same place in the world, a little in front of the screen (for the sound physics link). */
+    static volatile double wx, wy, wz;
 
     private static double sx, sy, sz;
     private static boolean have;
@@ -87,6 +89,10 @@ final class SoundSpot {
                 sx = cx;
                 sy = cy;
                 sz = cz;
+                // in front of the panel, so the screen itself does not muffle its own sound
+                wx = cx + f.getStepX() * 0.6;
+                wy = cy + f.getStepY() * 0.6;
+                wz = cz + f.getStepZ() * 0.6;
                 have = true;
             }
         }
